@@ -4,7 +4,7 @@ Payment desk compares a company's payment records with its bank statement. Most 
 
 The app closes the matches that are certain and puts the rest in a queue for a person to check. The case page marks what differs between the two sides, and every decision is saved with the reviewer's name and reason.
 
-[Watch a one-minute video of the app](https://youtu.be/f5rE6asKsFs)
+[Try the live demo](https://d5f5hdg4rcinq.cloudfront.net) or [watch a one-minute video](https://youtu.be/f5rE6asKsFs). The demo resets every night.
 
 ![A case where two digits of the reference are swapped](docs/images/case.png)
 
@@ -158,4 +158,4 @@ The last one needs Chrome. It imports two files, approves a case and finds it in
 
 ## Not done yet
 
-There are no logins: reviewers type their own name, so the app should only run on your own computer. Days are counted on the calendar, so weekends and holidays can make a payment look later than it is. The app also works in one currency only. A returned payment gets its own case, but the match it cancels still counts as matched in the results.
+There are no logins: reviewers type their own name, so the full app should only run on your own computer. The online demo is limited: it has only made-up data, and visitors cannot upload files or write their own notes. Days are counted on the calendar, so weekends and holidays can make a payment look later than it is. The app also works in one currency only. A returned payment gets its own case, but the match it cancels still counts as matched in the results.
