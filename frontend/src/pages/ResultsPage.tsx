@@ -6,6 +6,7 @@ import { useLoad } from '../useLoad.ts'
 const RESULTS = [
   ['automatic', 'Matched automatically'],
   ['reviewed', 'Matched by a person'],
+  ['duplicate', 'Recorded twice'],
   ['closed', 'Closed without a match'],
   ['waiting', 'Waiting'],
 ] as const

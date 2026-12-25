@@ -65,7 +65,7 @@ export type RunSummary = {
 export type Summary = {
   results: {
     side: 'company' | 'bank'
-    result: 'automatic' | 'reviewed' | 'closed' | 'waiting'
+    result: 'automatic' | 'reviewed' | 'duplicate' | 'closed' | 'waiting'
     records: number
     amount_cents: number
   }[]
@@ -108,6 +108,18 @@ function post<T>(path: string, body: object): Promise<T> {
 
 export function getCases(filters: URLSearchParams): Promise<{ total: number; cases: CaseSummary[] }> {
   return request(`/cases?${filters}`)
+}
+
+/** The next open case with these filters. After the last one, start again. */
+export async function findNextCase(
+  id: number,
+  filters: URLSearchParams,
+): Promise<CaseSummary | undefined> {
+  const query = new URLSearchParams(filters)
+  query.set('limit', '1')
+  const first = (await getCases(query)).cases[0]
+  query.set('after', String(id))
+  return (await getCases(query)).cases[0] ?? first
 }
 
 export function getCase(id: string): Promise<CaseDetail> {

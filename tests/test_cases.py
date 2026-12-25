@@ -146,6 +146,63 @@ def test_later_import_answers_a_waiting_case(engine):
     assert queue(engine) == [(waiting["unmatched_bank_line"], "unmatched_bank_line")]
 
 
+def test_a_reference_used_in_an_earlier_import_goes_to_a_person(engine):
+    """The same bill is recorded and paid again in the next month's files."""
+    load(
+        engine, [("P1", "INV-1", "100.00", "2026-09-01")], [("B1", "INV-1", "100.00", "2026-09-01")]
+    )
+    assert run_matching(engine, spot_check_share=0)["automatic"] == 1
+    load(
+        engine, [("P2", "INV-1", "100.00", "2026-10-01")], [("B2", "INV-1", "100.00", "2026-10-01")]
+    )
+
+    counts = run_matching(engine, spot_check_share=0)
+    assert (counts["automatic"], counts["suggested"]) == (0, 1)
+    [(case_id, case_type)] = queue(engine)
+    assert case_type == "used_before"
+    reason = get_case(engine, case_id)["reason"]
+    assert "P1" in reason and "B1" in reason
+
+
+def test_an_unmatched_record_also_warns_about_an_earlier_reference(engine):
+    load(
+        engine, [("P1", "INV-1", "100.00", "2026-09-01")], [("B1", "INV-1", "100.00", "2026-09-01")]
+    )
+    run_matching(engine, spot_check_share=0)
+    load(engine, [("P2", "INV-1", "100.00", "2026-10-01")])
+    run_matching(engine, spot_check_share=0)
+    [(case_id, case_type)] = queue(engine)
+    assert case_type == "unmatched_payment"
+    assert "P1" in get_case(engine, case_id)["events"][0]["note"]
+
+
+def test_blank_references_are_not_repeats(engine):
+    load(engine, [("P1", "INV-1", "10.00", "2026-09-01")], [("B1", "", "55.00", "2026-09-01")])
+    run_matching(engine)
+    [line_case] = [i for i, case_type in queue(engine) if case_type == "unmatched_bank_line"]
+    decide_case(engine, line_case, "resolve", "Amy", "Interest.")
+    load(engine, bank_lines=[("B2", "", "66.00", "2026-10-01")])
+    run_matching(engine)
+    [new] = [i for i, case_type in queue(engine) if case_type == "unmatched_bank_line"]
+    assert "used before" not in get_case(engine, new)["events"][0]["note"]
+
+
+def test_the_next_case_can_be_found_anywhere_in_a_long_queue(engine):
+    days = [f"2026-09-{day:02d}" for day in range(1, 29)] * 10
+    load(
+        engine,
+        [(f"P{i}", f"INV-{i}", "10.00", day) for i, day in enumerate(days)],
+        [("B1", "INV-X", "99.00", "2026-09-30")],
+    )
+    run_matching(engine)
+    cases = list_cases(engine, limit=300)["cases"]
+    assert len(cases) == 281
+    this, following = cases[250], cases[251]
+    decide_case(engine, this["id"], "resolve", "Amy", "Checked.")
+    assert list_cases(engine, after=this["id"], limit=1)["cases"][0]["id"] == following["id"]
+    assert list_cases(engine, after=cases[-1]["id"])["cases"] == []
+
+
 def test_spot_checks_show_automatic_matches_to_a_person(engine):
     load(
         engine,

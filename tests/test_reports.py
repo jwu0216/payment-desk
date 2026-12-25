@@ -127,6 +127,47 @@ def test_spot_checks_count_the_wrong_ones(engine):
     assert results(engine)["company", "waiting"] == 1
 
 
+def import_repeat(engine, bank_row):
+    """P2 repeats P1. Approving the case confirms it."""
+    company = "payment_id,reference,customer_id,amount,date\n"
+    company += "P1,INV-1,C1,100.00,2026-09-01\nP2,INV-1,C1,100.00,2026-09-01\n"
+    bank = f"bank_id,reference,amount,date,description\n{bank_row}\n"
+    import_file(engine, "c.csv", company.encode(), "company")
+    import_file(engine, "b.csv", bank.encode(), "bank")
+    run_matching(engine)
+    [case] = list_cases(engine, case_type="recorded_twice")["cases"]
+    decide_case(engine, case["id"], "approve", "Amy", "Entered twice.")
+
+
+def test_a_confirmed_repeat_is_not_counted_as_paid(engine):
+    import_repeat(engine, "B1,INV-1,100.00,2026-09-01,WIRE")
+    rows = get_summary(engine)["results"]
+    assert {(r["side"], r["result"]): r["amount_cents"] for r in rows} == {
+        ("company", "reviewed"): 10000,
+        ("company", "duplicate"): 10000,
+        ("bank", "reviewed"): 10000,
+    }
+    names = {
+        r["Payment ID"]: r["Result"] for r in sheet_rows(make_export(engine), "Company records")
+    }
+    assert names == {"P1": "Matched by a person", "P2": "Recorded twice"}
+
+
+def test_a_confirmed_repeat_without_money_keeps_waiting(engine):
+    import_repeat(engine, "B1,,100.00,2026-09-01,WIRE")
+    assert results(engine)["company", "waiting"] == 1
+    assert results(engine)["company", "duplicate"] == 1
+
+    [case] = list_cases(engine, case_type="unmatched_payment")["cases"]
+    line = find_candidates(engine, case["id"])[0]
+    link_cases(engine, case["id"], [line["case_id"]], "Amy", "No reference, same amount.")
+    assert results(engine) == {
+        ("company", "reviewed"): 1,
+        ("company", "duplicate"): 1,
+        ("bank", "reviewed"): 1,
+    }
+
+
 def test_empty_database(engine):
     assert get_summary(engine) == {
         "results": [],

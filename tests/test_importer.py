@@ -1,6 +1,7 @@
 """Checks on saving files, using the real PostgreSQL test database."""
 
 import io
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 from openpyxl import Workbook
@@ -76,6 +77,19 @@ def test_same_file_twice_does_not_double_the_payments(engine, samples):
     second = import_file(engine, "another name.csv", path.read_bytes(), "company")
     assert second.status == "refused"
     assert [e.problem for e in second.errors] == ["This file was already imported (import 1)."]
+    assert count(engine, "ledger_payments") == 530
+
+
+def test_same_file_uploaded_at_the_same_moment(engine, samples):
+    content = (samples / "company_records.csv").read_bytes()
+    with ThreadPoolExecutor(4) as people:
+        uploads = [
+            people.submit(import_file, engine, "c.csv", content, "company") for _ in range(4)
+        ]
+    results = [upload.result() for upload in uploads]
+    assert sorted(r.status for r in results) == ["loaded", "refused", "refused", "refused"]
+    for refused in (r for r in results if r.status == "refused"):
+        assert "already imported" in refused.errors[0].problem
     assert count(engine, "ledger_payments") == 530
 
 

@@ -1,12 +1,12 @@
 """Run the matching rules on the database and save what they find."""
 
 import random
-from collections import Counter
+from collections import Counter, defaultdict
 
 from sqlalchemy import Connection, Engine, text
 
 from app.cases import SYSTEM, close_case, lock_queue, open_case, save_match
-from app.matching import BankLine, Payment, run_rules
+from app.matching import BankLine, Payment, repeat_warning, run_rules
 
 # The share of automatic matches that a person checks anyway. With real data
 # there is no answer key, so this is how a rule that goes wrong gets noticed.
@@ -35,6 +35,18 @@ FIND_BANK_LINES = text("""
     ORDER BY b.id
 """)
 
+# Earlier records with the same reference as a waiting one. A blank reference
+# says nothing, so it never counts as a repeat.
+FIND_USED_BEFORE = text("""
+    SELECT reference, payment_id AS record_id
+    FROM ledger_payments
+    WHERE reference = ANY(:references) AND id <> ALL(:waiting_payments)
+    UNION ALL
+    SELECT reference, bank_id
+    FROM bank_lines
+    WHERE reference = ANY(:references) AND id <> ALL(:waiting_lines)
+""")
+
 # Cases left open by an earlier run because no match was found at the time.
 FIND_WAITING_CASES = text("""
     SELECT id, ledger_payment_id, bank_line_id
@@ -61,12 +73,14 @@ def run_matching(engine: Engine, spot_check_share: float = SPOT_CHECK_SHARE) -> 
         payment_keys = {row.payment_id: row.id for row in payment_rows}
         bank_keys = {row.bank_id: row.id for row in bank_rows}
 
+        used_before = _find_used_before(connection, payment_rows, bank_rows)
         matches, payments_left, lines_left = run_rules(
             [
                 Payment(r.payment_id, r.reference, r.amount_cents, r.date, r.customer_id)
                 for r in payment_rows
             ],
             [BankLine(r.bank_id, r.reference, r.amount_cents, r.date) for r in bank_rows],
+            used_before=used_before,
         )
 
         waiting_payments, waiting_lines = {}, {}
@@ -105,17 +119,37 @@ def run_matching(engine: Engine, spot_check_share: float = SPOT_CHECK_SHARE) -> 
             key = payment_keys[payment.payment_id]
             if key not in waiting_payments:
                 note = "No rule found a bank line for this payment."
+                if payment.reference in used_before:
+                    note += " " + repeat_warning(payment.reference, used_before[payment.reference])
                 open_case(connection, "unmatched_payment", note, ledger_payment_id=key)
                 counts["unmatched_payments"] += 1
         for line in lines_left:
             key = bank_keys[line.bank_id]
             if key not in waiting_lines:
                 note = "No rule found a company record for this bank line."
+                if line.reference in used_before:
+                    note += " " + repeat_warning(line.reference, used_before[line.reference])
                 open_case(connection, "unmatched_bank_line", note, bank_line_id=key)
                 counts["unmatched_bank_lines"] += 1
 
     names = ("automatic", "spot_checks", "suggested", "unmatched_payments", "unmatched_bank_lines")
     return {name: counts[name] for name in names}
+
+
+def _find_used_before(connection: Connection, payment_rows, bank_rows) -> dict[str, list[str]]:
+    """Map each reference that was used by an earlier record to those records."""
+    rows = connection.execute(
+        FIND_USED_BEFORE,
+        {
+            "references": list({r.reference for r in [*payment_rows, *bank_rows]} - {""}),
+            "waiting_payments": [r.id for r in payment_rows],
+            "waiting_lines": [r.id for r in bank_rows],
+        },
+    )
+    used_before = defaultdict(list)
+    for row in rows:
+        used_before[row.reference].append(row.record_id)
+    return dict(used_before)
 
 
 def _check_both_files(connection: Connection) -> None:

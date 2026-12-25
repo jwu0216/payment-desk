@@ -1,15 +1,9 @@
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
-import { getCase, getCases, type CaseDetail } from '../api.ts'
+import { findNextCase, getCase } from '../api.ts'
 import DecisionForm from '../components/DecisionForm.tsx'
 import RecordTable from '../components/RecordTable.tsx'
 import { caseType } from '../format.ts'
-import { nextCase } from '../queue.ts'
 import { useLoad } from '../useLoad.ts'
-
-function caseDate(item: CaseDetail): string {
-  const records = item.payments.length > 0 ? item.payments : item.bank_lines
-  return records.map((record) => record.date).sort()[0]
-}
 
 export default function CasePage() {
   const { caseId = '' } = useParams()
@@ -20,10 +14,7 @@ export default function CasePage() {
   const backToQueue = `/cases?${filters}`
 
   async function goToNext(done: string) {
-    const query = new URLSearchParams(filters)
-    query.set('limit', '200')
-    const queue = await getCases(query).catch(() => ({ cases: [] }))
-    const next = nextCase(queue.cases, { id: item!.id, date: caseDate(item!) })
+    const next = await findNextCase(item!.id, filters).catch(() => undefined)
     navigate(next ? `/cases/${next.id}?${filters}` : backToQueue, { state: { message: done } })
   }
 

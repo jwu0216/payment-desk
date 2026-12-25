@@ -49,7 +49,20 @@ FILTERED_CASES = f"""
        AND (CAST(:before AS DATE) IS NULL
             OR COALESCE(min(p.date), min(b.date)) <= :before)
 """
-LIST_CASES = text(f"{FILTERED_CASES} ORDER BY date, c.id LIMIT :limit OFFSET :offset")
+# With `after`, the list starts right behind that case, even if it is closed.
+LIST_CASES = text(f"""
+    SELECT * FROM ({FILTERED_CASES}) AS found
+    WHERE CAST(:after AS BIGINT) IS NULL
+       OR (date, id) > (
+           SELECT COALESCE(min(p.date), min(b.date)), CAST(:after AS BIGINT)
+           FROM case_records AS r
+           LEFT JOIN ledger_payments AS p ON p.id = r.ledger_payment_id
+           LEFT JOIN bank_lines AS b ON b.id = r.bank_line_id
+           WHERE r.case_id = :after
+       )
+    ORDER BY date, id
+    LIMIT :limit OFFSET :offset
+""")
 COUNT_CASES = text(f"SELECT count(*) FROM ({FILTERED_CASES}) AS found")
 
 GET_CASE = text("""
@@ -188,6 +201,7 @@ def list_cases(
     case_type: str | None = None,
     min_amount_cents: int = 0,
     before=None,
+    after: int | None = None,
     limit: int = 50,
     offset: int = 0,
 ) -> dict:
@@ -197,6 +211,7 @@ def list_cases(
         "type": case_type,
         "min_amount_cents": min_amount_cents,
         "before": before,
+        "after": after,
         "limit": limit,
         "offset": offset,
     }
@@ -277,6 +292,9 @@ def decide_case(engine: Engine, case_id: int, decision: str, reviewer: str, note
         if decision == "resolve":
             return
 
+        if decision == "approve" and case["rule"] == "recorded_twice":
+            _keep_waiting_for_money(connection, case_id, reviewer)
+
         new_status = "approved" if decision == "approve" else "rejected"
         connection.execute(
             text("UPDATE matches SET status = :status WHERE id = :match_id"),
@@ -284,6 +302,18 @@ def decide_case(engine: Engine, case_id: int, decision: str, reviewer: str, note
         )
         if decision == "reject":
             _return_records(connection, case_id, reviewer)
+
+
+def _keep_waiting_for_money(connection: Connection, case_id: int, reviewer: str) -> None:
+    """After a confirmed repeat, one payment is still owed if none has arrived."""
+    if connection.execute(GET_BANK_LINES, {"case_id": case_id}).first() is not None:
+        return
+    kept, *repeats = connection.execute(GET_PAYMENTS, {"case_id": case_id}).all()
+    note = (
+        f"Case {case_id} confirmed that {', '.join(r.payment_id for r in repeats)} repeats "
+        "this payment. No bank line has been found for it yet."
+    )
+    open_case(connection, "unmatched_payment", note, ledger_payment_id=kept.id, actor=reviewer)
 
 
 def _return_records(connection: Connection, case_id: int, reviewer: str) -> None:

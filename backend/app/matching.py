@@ -5,7 +5,7 @@ matches it found. Rules don't touch the database, so they are easy to test.
 """
 
 from collections import Counter, defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from itertools import combinations
 
@@ -354,6 +354,35 @@ def reference_typo(payments: list[Payment], bank_lines: list[BankLine]) -> list[
     ]
 
 
+def check_for_repeats(match: Match, used_before: dict[str, list[str]]) -> Match:
+    """Warn the reviewer when a reference in this match was used before.
+
+    The bill may have been recorded or paid twice, in files imported at
+    different times. An automatic match then goes to a person instead.
+    """
+    references = {record.reference for record in [*match.payments, *match.bank_lines]}
+    warnings = [
+        repeat_warning(reference, used_before[reference])
+        for reference in sorted(references)
+        if reference in used_before
+    ]
+    if not warnings:
+        return match
+    return replace(
+        match,
+        rule="used_before" if match.automatic else match.rule,
+        automatic=False,
+        reason=" ".join([match.reason, *warnings]),
+    )
+
+
+def repeat_warning(reference: str, record_ids: list[str]) -> str:
+    return (
+        f"Reference {reference} was used before by {', '.join(record_ids)}, "
+        "so check that this isn't a duplicate."
+    )
+
+
 # The order matters: a record used by one rule is not offered to the next.
 RULES = [
     recorded_twice,
@@ -367,9 +396,16 @@ RULES = [
 
 
 def run_rules(
-    payments: list[Payment], bank_lines: list[BankLine], rules=RULES
+    payments: list[Payment],
+    bank_lines: list[BankLine],
+    rules=RULES,
+    used_before: dict[str, list[str]] | None = None,
 ) -> tuple[list[Match], list[Payment], list[BankLine]]:
-    """Run each rule in turn. Return the matches, then the records left over."""
+    """Run each rule in turn. Return the matches, then the records left over.
+
+    The rules see only records that are still waiting. `used_before` tells which
+    references were already used by earlier records, and by which ones.
+    """
     matches = []
     for rule in rules:
         found = rule(payments, bank_lines)
@@ -378,4 +414,5 @@ def run_rules(
         used_lines = {b.bank_id for match in found for b in match.bank_lines}
         payments = [p for p in payments if p.payment_id not in used_payments]
         bank_lines = [b for b in bank_lines if b.bank_id not in used_lines]
+    matches = [check_for_repeats(match, used_before or {}) for match in matches]
     return matches, payments, bank_lines

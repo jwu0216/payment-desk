@@ -9,6 +9,7 @@ from dataclasses import dataclass
 
 from sqlalchemy import Connection, Engine, text
 
+from app.cases import lock_queue
 from app.file_reader import ID_COLUMN, FileUnreadable, ReadResult, RowError, read_file
 
 FIND_LOADED_FILE = text("""
@@ -68,6 +69,9 @@ def import_file(engine: Engine, file_name: str, content: bytes, kind: str) -> Im
     # begin() starts a transaction. If anything fails before the end of this
     # block, PostgreSQL undoes all of it, so half a file is never saved.
     with engine.begin() as connection:
+        # Two uploads of the same file must take turns. Otherwise neither sees
+        # the other, and the second one fails with a confusing error.
+        lock_queue(connection)
         if not result.errors:
             result.errors = _find_repeats(connection, result, kind, file_hash)
         status = "refused" if result.errors else "loaded"

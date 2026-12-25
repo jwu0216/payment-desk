@@ -14,6 +14,7 @@ export function daysBetween(from: string, to: string): number {
 
 export const CASE_TYPES: Record<string, string> = {
   recorded_twice: 'Recorded twice',
+  used_before: 'Reference used before',
   split_payment: 'Split payment',
   bank_fee: 'Bank fee',
   late_arrival: 'Late arrival',

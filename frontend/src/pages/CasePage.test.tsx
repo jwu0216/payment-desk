@@ -111,3 +111,24 @@ test('bills paid together show their total, and the shared reference is not mark
   const marked = [...document.querySelectorAll('mark')].map((mark) => mark.textContent)
   expect(marked).toEqual(['$300.00'])
 })
+
+test.each([
+  ['the next one', [{ id: 2 }], 'Case 2'],
+  ['the first one again after the last', [], 'Case 1'],
+])('after a decision, the page opens %s', async (_, casesAfterThisOne, heading) => {
+  answers['/api/cases/1/decision'] = [200, match]
+  const answer = fetch
+  vi.stubGlobal('fetch', async (url: string, options?: RequestInit) => {
+    if (!url.startsWith('/api/cases?')) return answer(url, options)
+    const query = new URLSearchParams(url.split('?')[1])
+    expect(query.get('type')).toBe('bank_fee') // the filters are kept
+    const cases = query.get('after') === '1' ? casesAfterThisOne : [{ id: 1 }]
+    return new Response(JSON.stringify({ total: 1, cases }))
+  })
+  open('/cases/1?type=bank_fee')
+  await userEvent.type(await screen.findByLabelText('Your name'), 'Amy')
+  await userEvent.type(screen.getByLabelText('Note (required)'), 'Checked.')
+  await userEvent.click(screen.getByText('Yes, they belong together'))
+  await screen.findByText('Case 1 approved.')
+  expect(screen.getByRole('heading', { level: 1 }).textContent).toContain(heading)
+})

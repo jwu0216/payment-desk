@@ -1,6 +1,5 @@
 import { expect, test } from 'vitest'
 import { daysBetween, markDifferences, money } from './format.ts'
-import { nextCase } from './queue.ts'
 
 test('money is shown in dollars', () => {
   expect(money(123450)).toBe('$1,234.50')
@@ -23,12 +22,4 @@ test('only the swapped digits are marked', () => {
 
 test('everything is marked when the lengths differ', () => {
   expect(markDifferences('INV-1', 'INV-12')).toEqual([{ text: 'INV-1', different: true }])
-})
-
-test('the next case follows the order of the queue', () => {
-  const row = (id: number, date: string) => ({ id, date, type: '', status: 'open', amount_cents: 1 })
-  const queue = [row(9, '2026-09-01'), row(3, '2026-09-02'), row(7, '2026-09-02')]
-  expect(nextCase(queue, { id: 5, date: '2026-09-02' })?.id).toBe(7)
-  expect(nextCase(queue, { id: 8, date: '2026-09-03' })?.id).toBe(9) // back to the start
-  expect(nextCase([], { id: 1, date: '2026-09-01' })).toBeUndefined()
 })

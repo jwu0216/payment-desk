@@ -149,7 +149,7 @@ class Link(BaseModel):
 
 class ResultCount(BaseModel):
     side: Literal["company", "bank"]
-    result: Literal["automatic", "reviewed", "closed", "waiting"]
+    result: Literal["automatic", "reviewed", "duplicate", "closed", "waiting"]
     records: int
     amount_cents: int
 
@@ -247,10 +247,11 @@ def read_cases(
     type: str | None = None,
     min_amount_cents: Annotated[int, Query(ge=0, le=2**63 - 1)] = 0,
     before: date | None = None,
+    after: Annotated[int | None, Query(ge=1, le=2**63 - 1)] = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     offset: Annotated[int, Query(ge=0, le=2**63 - 1)] = 0,
 ) -> CasePage:
-    """The review queue, oldest first."""
+    """The review queue, oldest first. `after` skips everything up to that case."""
     return CasePage(
         **list_cases(
             database,
@@ -258,6 +259,7 @@ def read_cases(
             case_type=type,
             min_amount_cents=min_amount_cents,
             before=before,
+            after=after,
             limit=limit,
             offset=offset,
         )

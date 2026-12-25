@@ -35,6 +35,9 @@ export default function DecisionForm({ item, onDecided }: Props) {
   return (
     <section className="decision">
       <h2>Your decision</h2>
+      {item.type === 'recorded_twice' && (
+        <p>If you say yes, the first record is kept and the others count as duplicates.</p>
+      )}
       {!hasMatch && <Candidates item={item} chosen={chosen} onChange={setChosen} />}
       <label>
         Your name

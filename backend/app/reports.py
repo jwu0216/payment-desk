@@ -58,6 +58,7 @@ ALL_RECORDS = text("""
 RESULT_NAMES = {
     "automatic": "Matched automatically",
     "reviewed": "Matched by a person",
+    "duplicate": "Recorded twice",
     "closed": "Closed without a match",
     "waiting": "Waiting",
 }

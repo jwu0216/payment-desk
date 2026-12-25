@@ -36,6 +36,8 @@ flowchart LR
 
 If a mistyped reference could belong to two different records, or two sets of bills add up to the same total, the app doesn't suggest any of them.
 
+The rules also look back at earlier imports. If a reference was already used by an earlier record, even an exact match goes to a person, because the bill may have been recorded or paid twice.
+
 ![The results page](docs/images/results.png)
 
 ## Results
