@@ -7,6 +7,7 @@ matches it found. Rules don't touch the database, so they are easy to test.
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from datetime import date
+from itertools import combinations
 
 
 @dataclass(frozen=True)
@@ -17,6 +18,7 @@ class Payment:
     reference: str
     amount_cents: int
     date: date
+    customer_id: str = ""  # only combined_payment needs it
 
 
 @dataclass(frozen=True)
@@ -225,6 +227,69 @@ def late_arrival(payments: list[Payment], bank_lines: list[BankLine]) -> list[Ma
     return matches
 
 
+MAX_BILLS = 4
+
+
+def combined_payment(payments: list[Payment], bank_lines: list[BankLine]) -> list[Match]:
+    """Rule 6: a customer paid several bills with one transfer.
+
+    The bank line carries the reference of one bill. It fits that bill together
+    with 1 to MAX_BILLS - 1 others when all of these are true:
+    - no other bank line has the same reference
+    - every bill belongs to the same customer
+    - the bank date is 0 to MAX_DAYS_TO_SUGGEST days after the date of each bill
+    - together, the bills add up to exactly the bank amount
+
+    Return one Match for each bank line that fits only one set of bills, unless
+    another bank line fits one of those bills too. This is only a suggestion,
+    so automatic is False.
+    """
+    payment_refs = group_by_reference(payments)
+    bankline_refs = group_by_reference(bank_lines)
+
+    fits = []
+    for line in bank_lines:
+        named = payment_refs[line.reference]
+        if len(named) != 1 or len(bankline_refs[line.reference]) != 1:
+            continue
+        first = named[0]
+        if not first.customer_id or not _arrived_in_time(first, line):
+            continue
+        others = [
+            p
+            for p in payments
+            if p.customer_id == first.customer_id and p != first and _arrived_in_time(p, line)
+        ]
+        for size in range(1, MAX_BILLS):
+            for rest in combinations(others, size):
+                bills = [first, *rest]
+                if sum(p.amount_cents for p in bills) == line.amount_cents:
+                    fits.append((bills, line))
+
+    payment_counts = Counter(p.payment_id for bills, line in fits for p in bills)
+    bank_counts = Counter(line.bank_id for bills, line in fits)
+    return [
+        Match(
+            rule="combined_payment",
+            automatic=False,
+            payments=bills,
+            bank_lines=[line],
+            reason=(
+                f"Bank line {line.bank_id} has the reference of {bills[0].payment_id} "
+                f"({line.reference}) but a larger amount. It equals the total of "
+                f"{', '.join(p.payment_id for p in bills)}, all from customer "
+                f"{bills[0].customer_id}."
+            ),
+        )
+        for bills, line in fits
+        if bank_counts[line.bank_id] == 1 and all(payment_counts[p.payment_id] == 1 for p in bills)
+    ]
+
+
+def _arrived_in_time(payment: Payment, line: BankLine) -> bool:
+    return 0 <= (line.date - payment.date).days <= MAX_DAYS_TO_SUGGEST
+
+
 def one_typo_apart(first: str, second: str) -> bool:
     """Is one small typing mistake enough to turn one reference into the other?
 
@@ -245,7 +310,7 @@ def one_typo_apart(first: str, second: str) -> bool:
 
 
 def reference_typo(payments: list[Payment], bank_lines: list[BankLine]) -> list[Match]:
-    """Rule 6: the reference was probably typed wrong.
+    """Rule 7: the reference was probably typed wrong.
 
     A payment and a bank line fit each other when all of these are true:
     - the amounts are equal
@@ -290,7 +355,15 @@ def reference_typo(payments: list[Payment], bank_lines: list[BankLine]) -> list[
 
 
 # The order matters: a record used by one rule is not offered to the next.
-RULES = [recorded_twice, exact_match, split_payment, bank_fee, late_arrival, reference_typo]
+RULES = [
+    recorded_twice,
+    exact_match,
+    split_payment,
+    bank_fee,
+    late_arrival,
+    combined_payment,
+    reference_typo,
+]
 
 
 def run_rules(

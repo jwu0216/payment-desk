@@ -67,9 +67,9 @@ def test_whole_month(engine, tmp_path):
     assert run_matching(engine, spot_check_share=0) == {
         "automatic": 430,
         "spot_checks": 0,
-        "suggested": 46,
-        "unmatched_payments": 24,  # 10 truly missing and 14 hard cases
-        "unmatched_bank_lines": 22,  # 8 unknown and the same 14 hard cases
+        "suggested": 54,
+        "unmatched_payments": 30,  # 10 truly missing and 20 in hard cases
+        "unmatched_bank_lines": 25,  # 8 unknown and 17 in the same hard cases
     }
     # Every record is accounted for exactly once: in a match or in its own case.
     for table, column in (
@@ -84,6 +84,32 @@ def test_whole_month(engine, tmp_path):
               + (SELECT count(*) FROM cases WHERE {column} = t.id)
             """,
         ) == [(0,)]
+
+
+def test_bills_paid_together_are_one_case_with_the_total(engine):
+    load(
+        engine,
+        [("P1", "INV-1", "100.00", "2026-09-01"), ("P2", "INV-2", "200.00", "2026-09-02")],
+        [("B1", "INV-2", "300.00", "2026-09-03")],
+    )
+    run_matching(engine)
+    [case] = list_cases(engine)["cases"]
+    assert (case["type"], case["amount_cents"]) == ("combined_payment", 30000)
+
+    decide_case(engine, case["id"], "approve", "Amy", "The customer sent a list of bills.")
+    assert query(engine, "SELECT DISTINCT result FROM record_results") == [("reviewed",)]
+    assert queue(engine) == []
+
+
+def test_a_payment_recorded_twice_counts_its_amount_once(engine):
+    load(
+        engine,
+        [("P1", "INV-1", "100.00", "2026-09-01"), ("P2", "INV-1", "100.00", "2026-09-01")],
+        [("B1", "INV-1", "100.00", "2026-09-01")],
+    )
+    run_matching(engine)
+    [case] = list_cases(engine)["cases"]
+    assert (case["type"], case["amount_cents"]) == ("recorded_twice", 10000)
 
 
 def test_running_twice_adds_nothing(engine, fee_case):

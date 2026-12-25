@@ -28,6 +28,9 @@ PLAN = {
     "blank_reference": (8, "review", "yes"),
     "wrong_reference_and_fee": (6, "review", "yes"),
     "very_late": (6, "review", "yes"),
+    "two_bills_together": (5, "review", "no"),
+    "three_bills_together": (3, "review", "no"),
+    "bills_blank_reference": (3, "review", "yes"),
 }
 
 COMPANY = "sample_data/company_records.csv"
@@ -70,8 +73,8 @@ def test_different_seeds_give_different_data(tmp_path):
 def test_files_have_the_planned_rows_and_columns(tmp_path):
     write_files(1, tmp_path)
     company, bank = read_rows(tmp_path / COMPANY), read_rows(tmp_path / BANK)
-    assert len(company) == 505
-    assert len(bank) == 508
+    assert len(company) == 530
+    assert len(bank) == 519
     assert list(company[0]) == [
         "payment_id",
         "reference",
@@ -124,8 +127,8 @@ def test_cents_are_written_exactly(cents, text):
 @pytest.mark.parametrize("seed", SEEDS)
 def test_every_row_has_whole_cents_and_a_date_in_the_month(seed):
     payments, bank_lines, _ = generate(seed)
-    assert len(payments) == 505
-    assert len(bank_lines) == 508
+    assert len(payments) == 530
+    assert len(bank_lines) == 519
     for row in payments + bank_lines:
         assert type(row.amount_cents) is int
         assert row.amount_cents > 0
@@ -198,6 +201,25 @@ def test_split_payments_add_up(seed):
         assert len(parts) == 2
         assert sum(part.amount_cents for part in parts) == payment.amount_cents
         assert {part.reference for part in parts} == {payment.reference}
+
+
+@pytest.mark.parametrize("seed", SEEDS)
+def test_bills_paid_together(seed):
+    for situation, size in (
+        ("two_bills_together", 2),
+        ("three_bills_together", 3),
+        ("bills_blank_reference", 2),
+    ):
+        for group in groups_for(seed, situation):
+            bills, [line] = group.payments, group.bank_lines
+            assert len(bills) == size
+            assert len({bill.customer_id for bill in bills}) == 1
+            assert sum(bill.amount_cents for bill in bills) == line.amount_cents
+            assert 0 <= (line.date - max(bill.date for bill in bills)).days <= 3
+            if situation == "bills_blank_reference":
+                assert line.reference == ""
+            else:
+                assert line.reference in {bill.reference for bill in bills}
 
 
 @pytest.mark.parametrize("seed", SEEDS)

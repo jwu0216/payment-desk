@@ -99,3 +99,15 @@ test('a payment without a match can be linked to a bank line', async () => {
     { path: '/api/cases/2/link', body: { case_ids: [8], reviewer: 'Amy', note: 'Same amount.' } },
   ])
 })
+
+test('bills paid together show their total, and the shared reference is not marked', async () => {
+  const second = { ...payment, payment_id: 'P2', reference: 'INV-2', amount_cents: 20000, date: '2026-09-02' }
+  answers['/api/cases/1'] = [200, {
+    ...match, type: 'combined_payment', rule: 'combined_payment', reason: 'Two bills.',
+    payments: [payment, second], bank_lines: [{ ...line, reference: 'INV-2', amount_cents: 30000 }],
+  }]
+  open('/cases/1')
+  await screen.findByText(/The company records add up to/)
+  const marked = [...document.querySelectorAll('mark')].map((mark) => mark.textContent)
+  expect(marked).toEqual(['$300.00'])
+})

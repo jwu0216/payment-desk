@@ -85,7 +85,7 @@ def load_inputs(folder: Path) -> tuple[list[Payment], list[BankLine]]:
             sys.exit(f"{name} has problems, so it can't be scored.")
         rows[kind] = result.rows
     payments = [
-        Payment(r["payment_id"], r["reference"], r["amount_cents"], r["date"])
+        Payment(r["payment_id"], r["reference"], r["amount_cents"], r["date"], r["customer_id"])
         for r in rows["company"]
     ]
     bank_lines = [

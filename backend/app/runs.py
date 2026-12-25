@@ -16,7 +16,7 @@ SPOT_CHECK_SHARE = 0.05
 # left out, even if the match was rejected: a person has already looked at it,
 # so the rules must not suggest the same thing again.
 FIND_PAYMENTS = text("""
-    SELECT p.id, p.payment_id, p.reference, p.amount_cents, p.date
+    SELECT p.id, p.payment_id, p.reference, p.amount_cents, p.date, p.customer_id
     FROM ledger_payments AS p
     WHERE NOT EXISTS (SELECT 1 FROM match_items WHERE ledger_payment_id = p.id)
       AND NOT EXISTS (
@@ -62,7 +62,10 @@ def run_matching(engine: Engine, spot_check_share: float = SPOT_CHECK_SHARE) -> 
         bank_keys = {row.bank_id: row.id for row in bank_rows}
 
         matches, payments_left, lines_left = run_rules(
-            [Payment(r.payment_id, r.reference, r.amount_cents, r.date) for r in payment_rows],
+            [
+                Payment(r.payment_id, r.reference, r.amount_cents, r.date, r.customer_id)
+                for r in payment_rows
+            ],
             [BankLine(r.bank_id, r.reference, r.amount_cents, r.date) for r in bank_rows],
         )
 

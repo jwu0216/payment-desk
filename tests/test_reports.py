@@ -60,11 +60,11 @@ def test_every_record_has_one_result(month):
     assert results(month) == {
         ("company", "automatic"): 430,
         ("company", "reviewed"): 3,  # the fee, the split payment and the link
-        ("company", "waiting"): 72,
+        ("company", "waiting"): 97,
         ("bank", "automatic"): 430,
         ("bank", "reviewed"): 4,  # the split payment has two bank lines
         ("bank", "closed"): 1,
-        ("bank", "waiting"): 73,
+        ("bank", "waiting"): 84,
     }
 
 

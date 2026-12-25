@@ -17,6 +17,7 @@ export const CASE_TYPES: Record<string, string> = {
   split_payment: 'Split payment',
   bank_fee: 'Bank fee',
   late_arrival: 'Late arrival',
+  combined_payment: 'Combined payment',
   reference_typo: 'Reference typo',
   spot_check: 'Spot check',
   unmatched_payment: 'Payment without a match',

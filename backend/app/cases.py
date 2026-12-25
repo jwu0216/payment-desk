@@ -26,10 +26,17 @@ ADD_EVENT = text("""
     VALUES (:case_id, :action, :old_status, :new_status, :actor, :note)
 """)
 
-# The company amount is what was owed, so it is shown when there is one.
-FILTERED_CASES = """
+# The company amount is what was owed, so it is shown when there is one. Several
+# bills paid together are added up, but a bill recorded twice is owed only once.
+CASE_AMOUNT = """
+    CAST(COALESCE(CASE WHEN c.type = 'recorded_twice' THEN max(p.amount_cents)
+                  ELSE sum(p.amount_cents) END,
+             max(b.amount_cents)) AS BIGINT)
+"""
+
+FILTERED_CASES = f"""
     SELECT c.id, c.type, c.status, c.opened_at,
-           COALESCE(max(p.amount_cents), max(b.amount_cents)) AS amount_cents,
+           {CASE_AMOUNT} AS amount_cents,
            COALESCE(min(p.date), min(b.date)) AS date
     FROM cases AS c
     JOIN case_records AS r ON r.case_id = c.id
@@ -38,7 +45,7 @@ FILTERED_CASES = """
     WHERE (CAST(:status AS TEXT) IS NULL OR c.status = :status)
       AND (CAST(:type AS TEXT) IS NULL OR c.type = :type)
     GROUP BY c.id
-    HAVING COALESCE(max(p.amount_cents), max(b.amount_cents)) >= :min_amount_cents
+    HAVING {CASE_AMOUNT} >= :min_amount_cents
        AND (CAST(:before AS DATE) IS NULL
             OR COALESCE(min(p.date), min(b.date)) <= :before)
 """

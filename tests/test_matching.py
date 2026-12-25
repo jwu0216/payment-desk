@@ -9,6 +9,7 @@ from app.matching import (
     Match,
     Payment,
     bank_fee,
+    combined_payment,
     exact_match,
     late_arrival,
     one_typo_apart,
@@ -394,7 +395,92 @@ def test_rule_5_finds_all_six_in_the_made_up_month(seed):
     assert found == expected and len(found) == 6
 
 
-# --- Rule 6: reference typo ---
+# --- Rule 6: several bills paid together ---
+
+
+def bill(payment_id, reference, cents, day=1, customer_id="C1"):
+    return Payment(payment_id, reference, cents, date(2026, 9, day), customer_id)
+
+
+def test_rule_6_finds_bills_paid_with_one_transfer():
+    first, second = bill("P1", "INV-1", 10000), bill("P2", "INV-2", 20000, day=4)
+    unrelated = bill("P3", "INV-3", 555)
+    bank = line("B1", "INV-2", 30000, day=5)
+    [match] = combined_payment([first, second, unrelated], [bank])
+    assert match.rule == "combined_payment"
+    assert match.automatic is False
+    assert match.payments == [second, first]  # the bill named by the bank comes first
+    assert match.bank_lines == [bank]
+    assert all(word in match.reason for word in ("B1", "INV-2", "P1", "P2", "C1"))
+
+
+def test_rule_6_takes_up_to_four_bills():
+    bills = [bill(f"P{i}", f"INV-{i}", 10**i) for i in range(1, 6)]
+    assert combined_payment(bills, [line("B1", "INV-1", 11110)])[0].payments == bills[:4]
+    assert combined_payment(bills, [line("B1", "INV-1", 111110)]) == []
+
+
+@pytest.mark.parametrize(
+    "second, bank",
+    [
+        (bill("P2", "INV-2", 20000), line("B1", "INV-1", 29999)),  # one cent short
+        (bill("P2", "INV-2", 20000, customer_id="C2"), line("B1", "INV-1", 30000)),
+        (bill("P2", "INV-2", 20000), line("B1", "", 30000)),  # nothing names a bill
+        (bill("P2", "INV-2", 20000), line("B1", "INV-9", 30000)),
+        (bill("P2", "INV-2", 20000, day=3), line("B1", "INV-1", 30000, day=2)),  # too early
+    ],
+)
+def test_rule_6_leaves_out_anything_that_does_not_fit(second, bank):
+    assert combined_payment([bill("P1", "INV-1", 10000), second], [bank]) == []
+
+
+@pytest.mark.parametrize("days, found", [(30, 1), (31, 0)])
+def test_rule_6_date_limit(days, found):
+    bills = [bill("P1", "INV-1", 10000), bill("P2", "INV-2", 20000)]
+    bank = BankLine("B1", "INV-1", 30000, date(2026, 9, 1) + timedelta(days=days))
+    assert len(combined_payment(bills, [bank])) == found
+
+
+def test_rule_6_needs_a_known_customer():
+    bills = [bill("P1", "INV-1", 10000, customer_id=""), bill("P2", "INV-2", 20000, customer_id="")]
+    assert combined_payment(bills, [line("B1", "INV-1", 30000)]) == []
+
+
+def test_rule_6_never_guesses_between_two_sets_of_bills():
+    bills = [bill("P1", "INV-1", 10000), bill("P2", "INV-2", 20000), bill("P3", "INV-3", 20000)]
+    assert combined_payment(bills, [line("B1", "INV-1", 30000)]) == []
+
+
+def test_rule_6_never_uses_one_bill_for_two_transfers():
+    bills = [bill("P1", "INV-1", 10000), bill("P2", "INV-2", 20000), bill("P3", "INV-3", 15000)]
+    lines = [line("B1", "INV-1", 30000), line("B2", "INV-3", 35000)]  # both would need P2
+    assert combined_payment(bills, lines) == []
+
+
+@pytest.mark.parametrize("seed", range(1, 6))
+def test_rule_6_finds_all_eight_in_the_made_up_month(seed):
+    payments, bank_lines, groups = generate(seed)
+    matches, _, _ = run_rules(
+        [
+            Payment(p.payment_id, p.reference, p.amount_cents, p.date, p.customer_id)
+            for p in payments
+        ],
+        bank_lines,
+    )
+    found = {
+        (frozenset(p.payment_id for p in m.payments), m.bank_lines[0].bank_id)
+        for m in matches
+        if m.rule == "combined_payment"
+    }
+    expected = {
+        (frozenset(p.payment_id for p in g.payments), g.bank_lines[0].bank_id)
+        for g in groups
+        if g.situation in ("two_bills_together", "three_bills_together")
+    }
+    assert found == expected and len(found) == 8
+
+
+# --- Rule 7: reference typo ---
 
 
 @pytest.mark.parametrize(
@@ -416,7 +502,7 @@ def test_one_typo_apart(first, second, expected):
     assert one_typo_apart(second, first) is expected
 
 
-def test_rule_6_finds_a_typo():
+def test_rule_7_finds_a_typo():
     paid, bank = payment("P1", "INV-123456"), line("B1", "INV-124356")
     [match] = reference_typo([paid], [bank])
     assert match.rule == "reference_typo"
@@ -436,30 +522,30 @@ def test_rule_6_finds_a_typo():
         (14, False),
     ],
 )
-def test_rule_6_allows_0_to_3_days(bank_day, matched):
+def test_rule_7_allows_0_to_3_days(bank_day, matched):
     paid = payment("P1", "INV-123456", day=10)
     bank = line("B1", "INV-124356", day=bank_day)
     assert len(reference_typo([paid], [bank])) == matched
 
 
-def test_rule_6_refuses_a_different_amount():
+def test_rule_7_refuses_a_different_amount():
     paid = payment("P1", "INV-123456", cents=10000)
     bank = line("B1", "INV-124356", cents=9999)
     assert reference_typo([paid], [bank]) == []
 
 
-def test_rule_6_never_chooses_between_two_bank_lines():
+def test_rule_7_never_chooses_between_two_bank_lines():
     paid = payment("P1", "INV-123456")
     lines = [line("B1", "INV-124356"), line("B2", "INV-123465")]
     assert reference_typo([paid], lines) == []
 
 
-def test_rule_6_never_chooses_between_two_payments():
+def test_rule_7_never_chooses_between_two_payments():
     payments = [payment("P1", "INV-123456"), payment("P2", "INV-124365")]
     assert reference_typo(payments, [line("B1", "INV-124356")]) == []
 
 
-def test_rule_6_finds_two_separate_typos():
+def test_rule_7_finds_two_separate_typos():
     payments = [payment("P1", "INV-123456"), payment("P2", "INV-777123")]
     lines = [line("B1", "INV-777132"), line("B2", "INV-124356")]
     pairs = {
@@ -469,7 +555,7 @@ def test_rule_6_finds_two_separate_typos():
 
 
 @pytest.mark.parametrize("seed", range(1, 6))
-def test_rule_6_finds_all_fifteen_in_the_made_up_month(seed):
+def test_rule_7_finds_all_fifteen_in_the_made_up_month(seed):
     payments, bank_lines, groups = generate(seed)
     matches, _, _ = run_rules(
         payments,

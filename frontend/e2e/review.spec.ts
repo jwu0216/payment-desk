@@ -16,9 +16,9 @@ print(json.dumps([dict(zip(header, row)) for row in rows], default=str))`
 test('import two files, approve a case and find it in the export', async ({ page }) => {
   await page.goto('/import')
   await page.getByLabel('1. Company records').setInputFiles('../sample_data/company_records.csv')
-  await expect(page.getByText('Loaded 505 rows.')).toBeVisible()
+  await expect(page.getByText('Loaded 530 rows.')).toBeVisible()
   await page.getByLabel('2. Bank statement').setInputFiles('../sample_data/bank_statement.csv')
-  await expect(page.getByText('Loaded 508 rows.')).toBeVisible()
+  await expect(page.getByText('Loaded 519 rows.')).toBeVisible()
   await page.getByRole('button', { name: 'Run the matching rules' }).click()
   await expect(page.getByText('430 matched automatically')).toBeVisible()
 
@@ -36,12 +36,12 @@ test('import two files, approve a case and find it in the export', async ({ page
   await expect(page.getByText(`Case ${caseId} approved.`)).toBeVisible()
 
   await page.getByRole('link', { name: 'Results' }).click()
-  await expect(page.getByText('430 of 505')).toBeVisible()
+  await expect(page.getByText('430 of 530')).toBeVisible()
   const download = page.waitForEvent('download')
   await page.getByRole('link', { name: 'Download as Excel' }).click()
   const rows = readExport(await (await download).path())
 
-  expect(rows).toHaveLength(505)
+  expect(rows).toHaveLength(530)
   expect(rows.find((row) => row.Case === caseId)).toMatchObject({
     Result: 'Matched by a person',
     Rule: 'bank_fee',

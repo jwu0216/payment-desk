@@ -63,8 +63,9 @@ def test_report_shows_successes_and_misses(tmp_path, capsys):
     write_files(1, tmp_path)
     main(tmp_path)
     report = " ".join(capsys.readouterr().out.split())
-    assert "Closed automatically: 430 of 505 payments (85.1%) Wrong: 0" in report
+    assert "Closed automatically: 430 of 530 payments (81.1%) Wrong: 0" in report
     assert "swapped_digits 15 0 15 0 0 15 of 15" in report
+    assert "three_bills_together 3 0 3 0 0 3 of 3" in report
     assert "missing_from_bank 10 0 0 10 0 10 of 10" in report
 
 

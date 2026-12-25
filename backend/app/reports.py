@@ -9,6 +9,8 @@ from openpyxl.styles import Font
 from openpyxl.utils import get_column_letter
 from sqlalchemy import Connection, Engine, text
 
+from app.cases import CASE_AMOUNT
+
 COUNT_RESULTS = text("""
     SELECT side, result, count(*) AS records, sum(amount_cents)::BIGINT AS amount_cents
     FROM record_results
@@ -18,12 +20,12 @@ COUNT_RESULTS = text("""
 
 # The inner query finds the amount of each case once. Joining and adding up in
 # one step would count a split payment twice, because it has two bank lines.
-COUNT_OPEN_CASES = text("""
+COUNT_OPEN_CASES = text(f"""
     SELECT type, count(*) AS cases, sum(amount_cents)::BIGINT AS amount_cents,
            min(date) AS oldest
     FROM (
         SELECT c.id, c.type,
-               COALESCE(max(p.amount_cents), max(b.amount_cents)) AS amount_cents,
+               {CASE_AMOUNT} AS amount_cents,
                COALESCE(min(p.date), min(b.date)) AS date
         FROM cases AS c
         JOIN case_records AS r ON r.case_id = c.id

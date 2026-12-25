@@ -52,8 +52,8 @@ def test_good_files_are_saved_exactly(engine, samples):
     """,
     ) == [(b.bank_id, b.reference, b.amount_cents, b.date, b.description) for b in bank_lines]
     assert query(engine, "SELECT kind, file_name, status, row_count FROM imports ORDER BY id") == [
-        ("company", "company_records.csv", "loaded", 505),
-        ("bank", "bank_statement.csv", "loaded", 508),
+        ("company", "company_records.csv", "loaded", 530),
+        ("bank", "bank_statement.csv", "loaded", 519),
     ]
 
 
@@ -76,7 +76,7 @@ def test_same_file_twice_does_not_double_the_payments(engine, samples):
     second = import_file(engine, "another name.csv", path.read_bytes(), "company")
     assert second.status == "refused"
     assert [e.problem for e in second.errors] == ["This file was already imported (import 1)."]
-    assert count(engine, "ledger_payments") == 505
+    assert count(engine, "ledger_payments") == 530
 
 
 def test_new_file_with_an_old_payment_is_refused_whole(engine):

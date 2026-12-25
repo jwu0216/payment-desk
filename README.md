@@ -15,7 +15,7 @@ flowchart LR
     A[Company records] --> C{Every row valid?}
     B[Bank statement] --> C
     C -- no --> D[Nothing is saved.<br/>Every problem is listed.]
-    C -- yes --> E[Six matching rules]
+    C -- yes --> E[Seven matching rules]
     E -- same reference, same amount,<br/>0 to 3 days later --> F[Matched automatically]
     E -- anything less certain --> G[Review queue]
     F -- about 5% chosen at random --> G
@@ -31,27 +31,28 @@ flowchart LR
 | Split payment | Several bank lines with the same reference that add up to the payment | A person |
 | Bank fee | Same reference, but the bank received up to $5.00 less | A person |
 | Late arrival | Same reference and amount, 4 to 30 days later | A person |
+| Combined payment | One bank line with the reference of one bill that equals the total of 2 to 4 bills from the same customer, up to 30 days later | A person |
 | Reference typo | Same amount, 0 to 3 days later, with one wrong digit or two swapped digits in the reference | A person |
 
-If a mistyped reference could belong to two different records, the app doesn't suggest either one.
+If a mistyped reference could belong to two different records, or two sets of bills add up to the same total, the app doesn't suggest any of them.
 
 ![The results page](docs/images/results.png)
 
 ## Results
 
-I scored the rules on 20 made-up months (seeds 101 to 120) that I hadn't looked at while the rules were being written. Each month has 505 company records and 508 bank lines.
+I scored the rules on 20 made-up months (seeds 201 to 220) that I hadn't looked at while the rules were being written. Each month has 530 company records and 519 bank lines.
 
 | | Total over 20 months |
 |---|---|
 | Payments matched automatically | 8,600 |
 | Matched automatically, but wrong | 0 |
-| Suggested to a person | 920 |
+| Suggested to a person | 1,077 |
 | Suggested, but wrong | 0 |
-| Missed: the money arrived, but no rule linked it | 280 |
+| Missed: the money arrived, but no rule linked it | 343 |
 
-Exactly 85.1% of payments (430 of 505) close automatically in every one of these months. That's because the generator always puts in the same number of each problem, so the percentage says more about the made-up data than about the rules. New seeds also give new records but the same kinds of problems, and I'd expect lower scores on real ones.
+Exactly 81.1% of payments (430 of 530) close automatically in every one of these months. That's because the generator always puts in the same number of each problem, so the percentage says more about the made-up data than about the rules. New seeds also give new records but the same kinds of problems, and I'd expect lower scores on real ones.
 
-The 280 missed cases are of two kinds. Each month has 8 bank lines with a blank reference and 6 where the reference is wrong and a fee was taken as well. They stay in the review queue, where a person can link them by hand.
+Of the 343 missed cases, 340 are kinds the rules don't handle. Each month has 11 bank lines with a blank reference (3 of them pay two bills at once) and 6 where the reference is wrong and a fee was taken as well. In the other 3 cases, a customer paid three bills together but had another bill for the same amount as one of them, so the app couldn't tell which one was paid. All of these stay in the review queue, where a person can link them by hand.
 
 `python scripts/score.py` scores the sample month. It's the only program that reads the answer key, and a test fails if the app's code ever mentions it.
 
@@ -119,4 +120,4 @@ The last one needs Chrome. It imports two files, approves a case and finds it in
 
 ## Not done yet
 
-The biggest gap is one bank line that pays several bills, which is common between companies. For now a person has to link those by hand. There are also no logins: reviewers type their own name, so the app should only run on your own computer. Days are counted on the calendar, so weekends and holidays can make a payment look later than it is.
+There are no logins: reviewers type their own name, so the app should only run on your own computer. Days are counted on the calendar, so weekends and holidays can make a payment look later than it is. The app also works in one currency only, and it has no rule for refunds.

@@ -198,6 +198,29 @@ class DataMaker:
         payment = self.new_payment(latest_bank_delay=9)
         return [payment], [self.bank_line_for(payment, self.random.randint(5, 9))]
 
+    def bills_paid_together(self, count: int):
+        """One transfer pays several bills. It carries the reference of one."""
+        customer_id = self.random.choice(CUSTOMERS)
+        bills = [self.new_payment(latest_bank_delay=3) for _ in range(count)]
+        for bill in bills:
+            bill.customer_id = customer_id
+        line = self.bank_line_for(self.random.choice(bills))
+        line.amount_cents = sum(bill.amount_cents for bill in bills)
+        latest = max(bill.date for bill in bills)
+        line.date = latest + timedelta(days=self.random.randint(0, 3))
+        return bills, [line]
+
+    def two_bills_together(self):
+        return self.bills_paid_together(2)
+
+    def three_bills_together(self):
+        return self.bills_paid_together(3)
+
+    def bills_blank_reference(self):
+        bills, [line] = self.bills_paid_together(2)
+        line.reference = ""
+        return bills, [line]
+
     # --- The whole month ---
 
     def same_amount_same_day_pair(self) -> list[Group]:
@@ -230,6 +253,9 @@ class DataMaker:
             (self.blank_reference, 8, "review", True),
             (self.wrong_reference_and_fee, 6, "review", True),
             (self.very_late, 6, "review", True),
+            (self.two_bills_together, 5, "review", False),
+            (self.three_bills_together, 3, "review", False),
+            (self.bills_blank_reference, 3, "review", True),
         ]
         groups = []
         for make, count, expected, hard in plan:
