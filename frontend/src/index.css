@@ -85,3 +85,11 @@ button:disabled { opacity: 0.5; cursor: default; }
 
 .history { padding-left: 1.25rem; }
 .history li { margin-bottom: 0.75rem; }
+
+.figures { display: flex; flex-wrap: wrap; gap: 1rem 3rem; margin: 1.5rem 0; }
+.figures dt { color: var(--muted); }
+.figures dd { margin: 0; }
+.figures strong { display: block; font-size: 1.75rem; line-height: 1.2; }
+.barcell { width: 30%; min-width: 6rem; }
+.bar { height: 0.75rem; background: var(--blue); border-radius: 0 4px 4px 0; }
+.titlerow { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; }

@@ -62,6 +62,20 @@ export type RunSummary = {
   unmatched_bank_lines: number
 }
 
+export type Summary = {
+  results: {
+    side: 'company' | 'bank'
+    result: 'automatic' | 'reviewed' | 'closed' | 'waiting'
+    records: number
+    amount_cents: number
+  }[]
+  open_cases: { type: string; cases: number; amount_cents: number; oldest: string }[]
+  spot_checks: { checked: number; wrong: number; waiting: number }
+}
+
+// A plain link to this address downloads the Excel file.
+export const EXPORT_URL = '/api/reports/export'
+
 export type Decision = 'approve' | 'reject' | 'resolve'
 
 async function send(path: string, options?: RequestInit): Promise<Response> {
@@ -110,6 +124,10 @@ export function decide(id: number, decision: Decision, reviewer: string, note: s
 
 export function link(id: number, caseIds: number[], reviewer: string, note: string) {
   return post<CaseDetail>(`/cases/${id}/link`, { case_ids: caseIds, reviewer, note })
+}
+
+export function getSummary(): Promise<Summary> {
+  return request('/reports/summary')
 }
 
 export function runRules(): Promise<RunSummary> {

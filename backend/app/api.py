@@ -27,6 +27,7 @@ from app.cases import (
 )
 from app.database import connect
 from app.importer import import_file
+from app.reports import get_summary, make_export
 from app.runs import NothingToMatch, run_matching
 
 MAX_FILE_BYTES = 10 * 1024 * 1024
@@ -144,6 +145,32 @@ class Link(BaseModel):
     case_ids: Annotated[list[int], Field(min_length=1, max_length=20)]
     reviewer: Annotated[str, required_text(max_length=100)]
     note: Annotated[str, required_text(max_length=2000)]
+
+
+class ResultCount(BaseModel):
+    side: Literal["company", "bank"]
+    result: Literal["automatic", "reviewed", "closed", "waiting"]
+    records: int
+    amount_cents: int
+
+
+class OpenCases(BaseModel):
+    type: str
+    cases: int
+    amount_cents: int
+    oldest: date
+
+
+class SpotChecks(BaseModel):
+    checked: int
+    wrong: int
+    waiting: int
+
+
+class Summary(BaseModel):
+    results: list[ResultCount]
+    open_cases: list[OpenCases]
+    spot_checks: SpotChecks
 
 
 # --- The calls ---
@@ -265,3 +292,19 @@ def add_link(database: Database, case_id: Id, body: Link) -> CaseDetail:
     with case_errors():
         link_cases(database, case_id, body.case_ids, body.reviewer, body.note)
     return CaseDetail(**get_case(database, case_id))
+
+
+@app.get("/reports/summary")
+def read_summary(database: Database) -> Summary:
+    """How much is matched, what is still open, and what the spot checks found."""
+    return Summary(**get_summary(database))
+
+
+@app.get("/reports/export")
+def read_export(database: Database) -> Response:
+    """The same results as an Excel file, with every record."""
+    return Response(
+        make_export(database),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="payment-desk-{date.today()}.xlsx"'},
+    )
