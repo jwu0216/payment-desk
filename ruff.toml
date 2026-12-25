@@ -1,0 +1,16 @@
+# Ruff finds common mistakes and keeps the code in one style.
+#   ruff check .     look for mistakes
+#   ruff format .    tidy the layout
+line-length = 100
+target-version = "py313"
+src = ["backend", "scripts"]  # so our own files are told apart from libraries
+extend-exclude = ["notes"]
+
+[lint]
+select = [
+    "E", "W",  # style, such as lines that are too long
+    "F",       # real mistakes, such as unused or undefined names
+    "I",       # imports in a consistent order
+    "B",       # code that often hides a bug
+    "UP",      # old Python habits that have a newer, simpler form
+]

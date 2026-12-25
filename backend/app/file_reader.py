@@ -61,9 +61,7 @@ def parse_amount(text: str) -> int:
     """Turn "1,234.5" into 123450 cents without ever using a decimal number."""
     match = AMOUNT_PATTERN.fullmatch(text)
     if match is None:
-        raise ValueError(
-            f'"{text}" is not a valid amount. Use digits only, for example 1200.00.'
-        )
+        raise ValueError(f'"{text}" is not a valid amount. Use digits only, for example 1200.00.')
     dollars, cents = match.group(1).replace(",", ""), match.group(2) or ""
     if len(dollars) > 9:
         raise ValueError(f'"{text}" is too large.')
@@ -162,12 +160,15 @@ def _check_table(table: list[list[str]], kind: str) -> ReadResult:
         if not any(cells):
             result.errors.append(RowError(row_number, None, "The row is empty."))
             continue
-        if any(cells[len(header):]):
-            result.errors.append(RowError(
-                row_number, None,
-                "The row has more cells than the header. "
-                "An amount with a comma needs quotation marks in a CSV file.",
-            ))
+        if any(cells[len(header) :]):
+            result.errors.append(
+                RowError(
+                    row_number,
+                    None,
+                    "The row has more cells than the header. "
+                    "An amount with a comma needs quotation marks in a CSV file.",
+                )
+            )
             continue
 
         cells = cells + [""] * (len(header) - len(cells))
@@ -177,10 +178,13 @@ def _check_table(table: list[list[str]], kind: str) -> ReadResult:
         row_id = text.get(ID_COLUMN[kind])
         if row_id:
             if row_id in first_row_with_id:
-                errors.append(RowError(
-                    row_number, ID_COLUMN[kind],
-                    f'"{row_id}" was already used in row {first_row_with_id[row_id]}.',
-                ))
+                errors.append(
+                    RowError(
+                        row_number,
+                        ID_COLUMN[kind],
+                        f'"{row_id}" was already used in row {first_row_with_id[row_id]}.',
+                    )
+                )
             else:
                 first_row_with_id[row_id] = row_number
 
@@ -190,9 +194,7 @@ def _check_table(table: list[list[str]], kind: str) -> ReadResult:
     return result
 
 
-def _check_row(
-    text: dict[str, str], kind: str, row_number: int
-) -> tuple[dict, list[RowError]]:
+def _check_row(text: dict[str, str], kind: str, row_number: int) -> tuple[dict, list[RowError]]:
     row, errors = {}, []
     for column, value in text.items():
         try:

@@ -116,7 +116,7 @@ class DataMaker:
         """
         options = []
         for i in range(4, 9):  # positions 4 to 9 are the digits
-            swapped = reference[:i] + reference[i + 1] + reference[i] + reference[i + 2:]
+            swapped = reference[:i] + reference[i + 1] + reference[i] + reference[i + 2 :]
             if swapped not in self.used_references:
                 options.append(swapped)
         if not options:
@@ -129,7 +129,7 @@ class DataMaker:
         """Replace one digit with a different one, e.g. INV-123456 -> INV-123956."""
         while True:
             i = self.random.randint(4, 9)
-            changed = reference[:i] + self.random.choice("0123456789") + reference[i + 1:]
+            changed = reference[:i] + self.random.choice("0123456789") + reference[i + 1 :]
             if changed not in self.used_references:
                 self.used_references.add(changed)
                 return changed
@@ -172,9 +172,7 @@ class DataMaker:
 
     def recorded_twice(self):
         payment = self.new_payment()
-        copy = Payment(
-            payment.reference, payment.customer_id, payment.amount_cents, payment.date
-        )
+        copy = Payment(payment.reference, payment.customer_id, payment.amount_cents, payment.date)
         return [payment, copy], [self.bank_line_for(payment)]
 
     def missing_from_bank(self):
@@ -207,15 +205,14 @@ class DataMaker:
         first = self.new_payment()
         second = Payment(
             reference=self.new_reference(),
-            customer_id=self.random.choice(
-                [c for c in CUSTOMERS if c != first.customer_id]
-            ),
+            customer_id=self.random.choice([c for c in CUSTOMERS if c != first.customer_id]),
             amount_cents=first.amount_cents,
             date=first.date,
         )
         return [
-            Group("same_amount_same_day", "automatic", False,
-                  [payment], [self.bank_line_for(payment)])
+            Group(
+                "same_amount_same_day", "automatic", False, [payment], [self.bank_line_for(payment)]
+            )
             for payment in (first, second)
         ]
 
@@ -238,9 +235,7 @@ class DataMaker:
         for make, count, expected, hard in plan:
             for _ in range(count):
                 payments, bank_lines = make()
-                groups.append(
-                    Group(make.__name__, expected, hard, payments, bank_lines)
-                )
+                groups.append(Group(make.__name__, expected, hard, payments, bank_lines))
         for _ in range(5):
             groups.extend(self.same_amount_same_day_pair())
         return groups
@@ -290,12 +285,12 @@ def write_csv(path: Path, columns: list[str], rows: list[list[str]]) -> None:
 # importer can report the missing column and still check every row.
 BROKEN_COLUMNS = ["payment_id", "reference", "amount", "date"]
 BROKEN_ROWS = [
-    ["P0001", "INV-200001", "125.00", "2026-09-01"],    # good
-    ["P0002", "INV-200002", "80.00", "31/02/2026"],     # no such date
+    ["P0001", "INV-200001", "125.00", "2026-09-01"],  # good
+    ["P0002", "INV-200002", "80.00", "31/02/2026"],  # no such date
     ["P0003", "INV-200003", "1,2OO.00", "2026-09-03"],  # letter O, not zero
-    ["", "", "", ""],                                   # empty row
-    ["P0001", "INV-200004", "45.10", "2026-09-04"],     # P0001 again
-    ["P0005", "INV-200005", "310.25", "2026-09-05"],    # good
+    ["", "", "", ""],  # empty row
+    ["P0001", "INV-200004", "45.10", "2026-09-04"],  # P0001 again
+    ["P0005", "INV-200005", "310.25", "2026-09-05"],  # good
 ]
 
 
@@ -304,14 +299,30 @@ def write_files(seed: int, folder: Path) -> None:
     write_csv(
         folder / "sample_data" / "company_records.csv",
         COMPANY_COLUMNS,
-        [[p.payment_id, p.reference, p.customer_id,
-          cents_to_text(p.amount_cents), p.date.isoformat()] for p in payments],
+        [
+            [
+                p.payment_id,
+                p.reference,
+                p.customer_id,
+                cents_to_text(p.amount_cents),
+                p.date.isoformat(),
+            ]
+            for p in payments
+        ],
     )
     write_csv(
         folder / "sample_data" / "bank_statement.csv",
         BANK_COLUMNS,
-        [[b.bank_id, b.reference, cents_to_text(b.amount_cents),
-          b.date.isoformat(), b.description] for b in bank_lines],
+        [
+            [
+                b.bank_id,
+                b.reference,
+                cents_to_text(b.amount_cents),
+                b.date.isoformat(),
+                b.description,
+            ]
+            for b in bank_lines
+        ],
     )
     write_csv(
         folder / "sample_data" / "company_records_broken.csv",
@@ -321,9 +332,16 @@ def write_files(seed: int, folder: Path) -> None:
     write_csv(
         folder / "answer_key" / "answer_key.csv",
         KEY_COLUMNS,
-        [[g.situation, g.expected, "yes" if g.hard else "no",
-          ";".join(p.payment_id for p in g.payments),
-          ";".join(b.bank_id for b in g.bank_lines)] for g in groups],
+        [
+            [
+                g.situation,
+                g.expected,
+                "yes" if g.hard else "no",
+                ";".join(p.payment_id for p in g.payments),
+                ";".join(b.bank_id for b in g.bank_lines),
+            ]
+            for g in groups
+        ],
     )
     print(f"Seed {seed}: {len(payments)} company records, {len(bank_lines)} bank lines")
     print(f"Files are in {folder / 'sample_data'} and {folder / 'answer_key'}")

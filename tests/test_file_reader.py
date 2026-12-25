@@ -56,10 +56,8 @@ def test_broken_file_reports_every_problem(tmp_path):
     result = read_file(name, content, "company")
     assert [(e.row_number, e.column, e.problem) for e in result.errors] == [
         (1, "customer_id", "This column is missing."),
-        (3, "date", '"31/02/2026" is not a valid date. '
-                    "Use YYYY-MM-DD, for example 2026-09-30."),
-        (4, "amount", '"1,2OO.00" is not a valid amount. '
-                      "Use digits only, for example 1200.00."),
+        (3, "date", '"31/02/2026" is not a valid date. Use YYYY-MM-DD, for example 2026-09-30.'),
+        (4, "amount", '"1,2OO.00" is not a valid amount. Use digits only, for example 1200.00.'),
         (5, None, "The row is empty."),
         (6, "payment_id", '"P0001" was already used in row 2.'),
     ]
@@ -70,19 +68,39 @@ def test_broken_file_reports_every_problem(tmp_path):
 # --- Amounts and dates ---
 
 
-@pytest.mark.parametrize("text, cents", [
-    ("0.01", 1), ("5", 500), ("5.5", 550), ("1200.00", 120000),
-    ("1,200.00", 120000), ("1,234,567.89", 123456789),
-    ("999999999.99", 99999999999),
-])
+@pytest.mark.parametrize(
+    "text, cents",
+    [
+        ("0.01", 1),
+        ("5", 500),
+        ("5.5", 550),
+        ("1200.00", 120000),
+        ("1,200.00", 120000),
+        ("1,234,567.89", 123456789),
+        ("999999999.99", 99999999999),
+    ],
+)
 def test_valid_amounts(text, cents):
     assert parse_amount(text) == cents
 
 
-@pytest.mark.parametrize("text", [
-    "", "1,2OO.00", "12,00.00", "1.234", "-5.00", "0.00", "$5.00", "1e3", ".50",
-    "1000000000", "NaN", "\u0661",
-])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "",
+        "1,2OO.00",
+        "12,00.00",
+        "1.234",
+        "-5.00",
+        "0.00",
+        "$5.00",
+        "1e3",
+        ".50",
+        "1000000000",
+        "NaN",
+        "\u0661",
+    ],
+)
 def test_invalid_amounts(text):
     with pytest.raises(ValueError):
         parse_amount(text)
@@ -101,7 +119,10 @@ def test_dates():
 def test_one_row_can_have_several_problems():
     result = read_company(HEADER + "P1,,C1,abc,tomorrow\n" + GOOD_ROW)
     assert problems(result) == [
-        (2, "reference"), (2, "amount"), (2, "date"), (3, "payment_id"),
+        (2, "reference"),
+        (2, "amount"),
+        (2, "date"),
+        (3, "payment_id"),
     ]
 
 
@@ -130,8 +151,7 @@ def test_wrong_file_reports_only_the_missing_columns():
 
 def test_repeated_column_is_reported():
     result = read_company(
-        "payment_id,reference,customer_id,amount,amount,date\n"
-        "P1,INV-1,C1,10.00,20.00,2026-09-01\n"
+        "payment_id,reference,customer_id,amount,amount,date\nP1,INV-1,C1,10.00,20.00,2026-09-01\n"
     )
     assert problems(result) == [(1, "amount")] and result.rows == []
 
@@ -145,25 +165,30 @@ def test_excel_mark_at_the_start_of_a_csv_is_ignored():
 
 
 def test_excel_gives_the_same_rows_as_csv():
-    content = excel_bytes([
-        HEADER.strip().split(","),
-        ["P1", "INV-1", "C1", 0.1 + 0.2, datetime(2026, 9, 1)],
-        ["P2", "INV-2", "C2", 1200, "2026-09-02"],
-    ])
+    content = excel_bytes(
+        [
+            HEADER.strip().split(","),
+            ["P1", "INV-1", "C1", 0.1 + 0.2, datetime(2026, 9, 1)],
+            ["P2", "INV-2", "C2", 1200, "2026-09-02"],
+        ]
+    )
     result = read_file("records.XLSX", content, "company")
     assert result.errors == []
     assert [r["amount_cents"] for r in result.rows] == [30, 120000]
     assert [r["date"] for r in result.rows] == [date(2026, 9, 1), date(2026, 9, 2)]
 
 
-@pytest.mark.parametrize("name, content", [
-    ("records.csv", b""),
-    ("records.csv", HEADER.encode()),
-    ("records.csv", "客户".encode("gbk")),
-    ("records.csv", b"a\x00b"),
-    ("records.xlsx", b"not a workbook"),
-    ("records.pdf", b"%PDF"),
-])
+@pytest.mark.parametrize(
+    "name, content",
+    [
+        ("records.csv", b""),
+        ("records.csv", HEADER.encode()),
+        ("records.csv", "客户".encode("gbk")),
+        ("records.csv", b"a\x00b"),
+        ("records.xlsx", b"not a workbook"),
+        ("records.pdf", b"%PDF"),
+    ],
+)
 def test_unreadable_files_are_refused(name, content):
     with pytest.raises(FileUnreadable):
         read_file(name, content, "company")

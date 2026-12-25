@@ -29,9 +29,7 @@ ADD_ERROR = text("""
 """)
 
 FIND_USED_IDS = {
-    "company": text(
-        "SELECT payment_id FROM ledger_payments WHERE payment_id = ANY(:ids)"
-    ),
+    "company": text("SELECT payment_id FROM ledger_payments WHERE payment_id = ANY(:ids)"),
     "bank": text("SELECT bank_id FROM bank_lines WHERE bank_id = ANY(:ids)"),
 }
 
@@ -59,9 +57,7 @@ class ImportResult:
     errors: list[RowError]
 
 
-def import_file(
-    engine: Engine, file_name: str, content: bytes, kind: str
-) -> ImportResult:
+def import_file(engine: Engine, file_name: str, content: bytes, kind: str) -> ImportResult:
     """Check one file and save it. `kind` is "company" or "bank"."""
     file_hash = hashlib.sha256(content).hexdigest()
     try:
@@ -76,24 +72,30 @@ def import_file(
             result.errors = _find_repeats(connection, result, kind, file_hash)
         status = "refused" if result.errors else "loaded"
 
-        import_id = connection.execute(ADD_IMPORT, {
-            "kind": kind,
-            "file_name": file_name,
-            "file_hash": file_hash,
-            "status": status,
-            "row_count": result.row_count,
-        }).scalar_one()
+        import_id = connection.execute(
+            ADD_IMPORT,
+            {
+                "kind": kind,
+                "file_name": file_name,
+                "file_hash": file_hash,
+                "status": status,
+                "row_count": result.row_count,
+            },
+        ).scalar_one()
 
         if result.errors:
-            connection.execute(ADD_ERROR, [
-                {
-                    "import_id": import_id,
-                    "row_number": error.row_number,
-                    "column_name": error.column,
-                    "problem": error.problem,
-                }
-                for error in result.errors
-            ])
+            connection.execute(
+                ADD_ERROR,
+                [
+                    {
+                        "import_id": import_id,
+                        "row_number": error.row_number,
+                        "column_name": error.column,
+                        "problem": error.problem,
+                    }
+                    for error in result.errors
+                ],
+            )
         else:
             connection.execute(
                 ADD_ROW[kind], [{"import_id": import_id, **row} for row in result.rows]
@@ -105,13 +107,9 @@ def _find_repeats(
     connection: Connection, result: ReadResult, kind: str, file_hash: str
 ) -> list[RowError]:
     """Look for records that an earlier import already saved."""
-    earlier = connection.execute(
-        FIND_LOADED_FILE, {"kind": kind, "file_hash": file_hash}
-    ).scalar()
+    earlier = connection.execute(FIND_LOADED_FILE, {"kind": kind, "file_hash": file_hash}).scalar()
     if earlier is not None:
-        return [RowError(
-            None, None, f"This file was already imported (import {earlier})."
-        )]
+        return [RowError(None, None, f"This file was already imported (import {earlier}).")]
 
     id_column = ID_COLUMN[kind]
     ids = [row[id_column] for row in result.rows]

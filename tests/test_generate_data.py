@@ -64,9 +64,7 @@ def test_different_seeds_give_different_data(tmp_path):
     write_files(1, tmp_path / "one")
     write_files(2, tmp_path / "two")
     for name in (COMPANY, BANK, KEY):
-        assert (tmp_path / "one" / name).read_bytes() != (
-            tmp_path / "two" / name
-        ).read_bytes()
+        assert (tmp_path / "one" / name).read_bytes() != (tmp_path / "two" / name).read_bytes()
 
 
 def test_files_have_the_planned_rows_and_columns(tmp_path):
@@ -75,7 +73,11 @@ def test_files_have_the_planned_rows_and_columns(tmp_path):
     assert len(company) == 505
     assert len(bank) == 508
     assert list(company[0]) == [
-        "payment_id", "reference", "customer_id", "amount", "date",
+        "payment_id",
+        "reference",
+        "customer_id",
+        "amount",
+        "date",
     ]
     assert list(bank[0]) == ["bank_id", "reference", "amount", "date", "description"]
 
@@ -84,7 +86,9 @@ def test_answer_key_is_apart_from_the_input_files(tmp_path):
     write_files(1, tmp_path)
     inputs = {path.name for path in (tmp_path / "sample_data").iterdir()}
     assert inputs == {
-        "company_records.csv", "bank_statement.csv", "company_records_broken.csv",
+        "company_records.csv",
+        "bank_statement.csv",
+        "company_records_broken.csv",
     }
     for name in (COMPANY, BANK):
         text = (tmp_path / name).read_text(encoding="utf-8")
@@ -95,8 +99,7 @@ def test_answer_key_matches_the_plan_and_covers_every_row_once(tmp_path):
     write_files(1, tmp_path)
     key = read_rows(tmp_path / KEY)
     assert Counter((r["situation"], r["expected"], r["hard"]) for r in key) == {
-        (name, expected, hard): count
-        for name, (count, expected, hard) in PLAN.items()
+        (name, expected, hard): count for name, (count, expected, hard) in PLAN.items()
     }
     for column, id_column, name in (
         ("payment_ids", "payment_id", COMPANY),
@@ -156,7 +159,7 @@ def test_matching_and_late_payments(seed):
 @pytest.mark.parametrize("seed", SEEDS)
 def test_same_amount_pairs_differ_only_by_reference_and_customer(seed):
     groups = groups_for(seed, "same_amount_same_day")
-    for first, second in zip(groups[::2], groups[1::2]):
+    for first, second in zip(groups[::2], groups[1::2], strict=True):
         [a], [b] = first.payments, second.payments
         assert (a.amount_cents, a.date) == (b.amount_cents, b.date)
         assert a.reference != b.reference
@@ -203,7 +206,10 @@ def test_payments_recorded_twice(seed):
         first, second = group.payments
         assert first.payment_id != second.payment_id
         assert (first.reference, first.customer_id, first.amount_cents, first.date) == (
-            second.reference, second.customer_id, second.amount_cents, second.date
+            second.reference,
+            second.customer_id,
+            second.amount_cents,
+            second.date,
         )
         assert len(group.bank_lines) == 1
 
