@@ -1,0 +1,205 @@
+"""Checks on running the rules, opening cases and deciding them."""
+
+from concurrent.futures import ThreadPoolExecutor
+
+import pytest
+from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
+
+from app.cases import (
+    CaseAlreadyClosed,
+    CaseNotFound,
+    DecisionNotAllowed,
+    decide_case,
+    get_case,
+    list_cases,
+)
+from app.importer import import_file
+from app.runs import NothingToMatch, run_matching
+from generate_data import write_files
+
+
+def load(engine, payments=(), bank_lines=()):
+    """Import short rows such as ("P1", "INV-1", "10.00", "2026-09-01")."""
+    if payments:
+        rows = [f"{i},{ref},C1,{amount},{day}" for i, ref, amount, day in payments]
+        text_ = "\n".join(["payment_id,reference,customer_id,amount,date", *rows])
+        assert import_file(engine, "c.csv", text_.encode(), "company").status == "loaded"
+    if bank_lines:
+        rows = [f"{i},{ref},{amount},{day},WIRE" for i, ref, amount, day in bank_lines]
+        text_ = "\n".join(["bank_id,reference,amount,date,description", *rows])
+        assert import_file(engine, "b.csv", text_.encode(), "bank").status == "loaded"
+
+
+def query(engine, statement):
+    with engine.connect() as connection:
+        return [tuple(row) for row in connection.execute(text(statement))]
+
+
+def queue(engine):
+    return [(c["id"], c["type"]) for c in list_cases(engine)["cases"]]
+
+
+@pytest.fixture
+def fee_case(engine):
+    """A database with one open case: a payment that arrived $2.50 short."""
+    load(
+        engine,
+        [("P1", "INV-1", "100.00", "2026-09-01")],
+        [("B1", "INV-1", "97.50", "2026-09-01")],
+    )
+    run_matching(engine)
+    [(case_id, case_type)] = queue(engine)
+    assert case_type == "bank_fee"
+    return case_id
+
+
+# --- Running the rules ---
+
+
+def test_whole_month(engine, tmp_path):
+    write_files(1, tmp_path)
+    for name, kind in (("company_records.csv", "company"), ("bank_statement.csv", "bank")):
+        import_file(engine, name, (tmp_path / "sample_data" / name).read_bytes(), kind)
+
+    assert run_matching(engine, spot_check_share=0) == {
+        "automatic": 430,
+        "spot_checks": 0,
+        "suggested": 46,
+        "unmatched_payments": 24,  # 10 truly missing and 14 hard cases
+        "unmatched_bank_lines": 22,  # 8 unknown and the same 14 hard cases
+    }
+    # Every record is accounted for exactly once: in a match or in its own case.
+    for table, column in (
+        ("ledger_payments", "ledger_payment_id"),
+        ("bank_lines", "bank_line_id"),
+    ):
+        assert query(
+            engine,
+            f"""
+            SELECT count(*) FROM {table} AS t WHERE 1 <>
+                (SELECT count(*) FROM match_items WHERE {column} = t.id)
+              + (SELECT count(*) FROM cases WHERE {column} = t.id)
+            """,
+        ) == [(0,)]
+
+
+def test_running_twice_adds_nothing(engine, fee_case):
+    before = query(engine, "SELECT count(*) FROM case_events")
+    assert sum(run_matching(engine).values()) == 0
+    assert query(engine, "SELECT count(*) FROM case_events") == before
+
+
+def test_run_needs_both_files(engine):
+    load(engine, [("P1", "INV-1", "100.00", "2026-09-01")])
+    with pytest.raises(NothingToMatch):
+        run_matching(engine)
+    assert queue(engine) == []
+
+
+def test_later_import_answers_a_waiting_case(engine):
+    """The bank line for P1 arrives in the next file."""
+    load(
+        engine,
+        [("P1", "INV-1", "100.00", "2026-09-30")],
+        [("B1", "INV-9", "55.00", "2026-09-30")],
+    )
+    run_matching(engine)
+    waiting = dict((case_type, i) for i, case_type in queue(engine))
+    load(engine, bank_lines=[("B2", "INV-1", "100.00", "2026-10-01")])
+
+    assert run_matching(engine, spot_check_share=0)["automatic"] == 1
+    case = get_case(engine, waiting["unmatched_payment"])
+    assert case["status"] == "closed"
+    assert [(e["action"], e["actor"]) for e in case["events"]] == [
+        ("opened", "system"),
+        ("matched", "system"),
+    ]
+    assert queue(engine) == [(waiting["unmatched_bank_line"], "unmatched_bank_line")]
+
+
+def test_spot_checks_show_automatic_matches_to_a_person(engine):
+    load(
+        engine,
+        [("P1", "INV-1", "100.00", "2026-09-01")],
+        [("B1", "INV-1", "100.00", "2026-09-01")],
+    )
+    counts = run_matching(engine, spot_check_share=1)
+    assert (counts["automatic"], counts["spot_checks"]) == (1, 1)
+    [(_, case_type)] = queue(engine)
+    assert case_type == "spot_check"
+
+
+# --- Deciding a case ---
+
+
+def test_approve(engine, fee_case):
+    decide_case(engine, fee_case, "approve", "Amy", "The bank confirmed the fee.")
+    case = get_case(engine, fee_case)
+    assert (case["status"], case["match_status"]) == ("closed", "approved")
+    last = case["events"][-1]
+    assert (last["action"], last["old_status"], last["new_status"], last["actor"]) == (
+        "approve",
+        "open",
+        "closed",
+        "Amy",
+    )
+    assert last["note"] == "The bank confirmed the fee."
+    assert queue(engine) == []
+
+
+def test_reject_returns_each_record_and_is_never_suggested_again(engine, fee_case):
+    decide_case(engine, fee_case, "reject", "Amy", "Different customers.")
+    assert get_case(engine, fee_case)["match_status"] == "rejected"
+    assert [t for _, t in queue(engine)] == ["unmatched_payment", "unmatched_bank_line"]
+    assert sum(run_matching(engine).values()) == 0
+    assert len(queue(engine)) == 2
+
+
+def test_resolve_a_record_without_a_match(engine, fee_case):
+    decide_case(engine, fee_case, "reject", "Amy", "Different customers.")
+    for case_id, _ in queue(engine):
+        decide_case(engine, case_id, "resolve", "Amy", "Called the customer.")
+    assert queue(engine) == []
+    assert sum(run_matching(engine).values()) == 0
+
+
+def test_wrong_kind_of_decision_changes_nothing(engine, fee_case):
+    with pytest.raises(DecisionNotAllowed):
+        decide_case(engine, fee_case, "resolve", "Amy", "Note.")
+    case = get_case(engine, fee_case)
+    assert case["status"] == "open" and len(case["events"]) == 1
+
+
+def test_closed_case_cannot_be_decided_again(engine, fee_case):
+    decide_case(engine, fee_case, "approve", "Amy", "Yes.")
+    with pytest.raises(CaseAlreadyClosed):
+        decide_case(engine, fee_case, "reject", "Ben", "No.")
+    assert get_case(engine, fee_case)["match_status"] == "approved"
+
+
+def test_two_people_deciding_at_once(engine, fee_case):
+    def decide(name):
+        try:
+            decide_case(engine, fee_case, "reject", name, "Note.")
+            return "done"
+        except CaseAlreadyClosed:
+            return "too late"
+
+    with ThreadPoolExecutor(5) as pool:
+        results = list(pool.map(decide, ["Amy", "Ben", "Cam", "Dee", "Eli"]))
+    assert sorted(results) == ["done"] + ["too late"] * 4
+    assert len(queue(engine)) == 2
+
+
+def test_unknown_case(engine):
+    with pytest.raises(CaseNotFound):
+        get_case(engine, 999)
+
+
+@pytest.mark.parametrize(
+    "statement", ["UPDATE case_events SET note = 'changed'", "DELETE FROM case_events"]
+)
+def test_database_refuses_to_change_history(engine, fee_case, statement):
+    with pytest.raises(DBAPIError, match="only be added to"), engine.begin() as connection:
+        connection.execute(text(statement))

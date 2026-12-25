@@ -22,9 +22,9 @@ def connect(setting: str = "DATABASE_URL") -> Engine:
     return create_engine(url)
 
 
-def update_tables(engine: Engine) -> None:
-    """Run every migration this database has not had yet."""
+def update_tables(engine: Engine, version: str = "head") -> None:
+    """Run every migration this database has not had yet. "head" means the newest."""
     config = Config(PROJECT_FOLDER / "alembic.ini")
     with engine.begin() as connection:
         config.attributes["connection"] = connection
-        command.upgrade(config, "head")
+        command.upgrade(config, version)

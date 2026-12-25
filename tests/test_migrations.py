@@ -20,6 +20,10 @@ def test_new_database_gets_every_table(engine):
         "import_errors",
         "ledger_payments",
         "bank_lines",
+        "matches",
+        "match_items",
+        "cases",
+        "case_events",
     }
 
 
@@ -31,8 +35,13 @@ def test_updating_twice_changes_nothing(engine):
 
 def test_database_from_before_migrations_keeps_its_data(engine):
     """Alembic doesn't know this database, but its tables already exist."""
+    with engine.begin() as connection:
+        connection.execute(text("DROP SCHEMA public CASCADE"))
+        connection.execute(text("CREATE SCHEMA public"))
+    update_tables(engine, "0001")
     import_file(engine, "records.csv", FILE, "company")
     with engine.begin() as connection:
         connection.execute(text("DROP TABLE alembic_version"))
+
     update_tables(engine)
     assert payment_ids(engine) == ["P1"]
