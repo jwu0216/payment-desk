@@ -1,0 +1,266 @@
+"""Matching rules. Each rule is one function that looks for one situation.
+
+A rule receives only the records that no earlier rule has used, and returns the
+matches it found. Rules don't touch the database, so they are easy to test.
+"""
+
+from collections import Counter, defaultdict
+from dataclasses import dataclass
+from datetime import date
+
+
+@dataclass(frozen=True)
+class Payment:
+    """One company record."""
+
+    payment_id: str
+    reference: str
+    amount_cents: int
+    date: date
+
+
+@dataclass(frozen=True)
+class BankLine:
+    """One bank statement line."""
+
+    bank_id: str
+    reference: str
+    amount_cents: int
+    date: date
+
+
+@dataclass(frozen=True)
+class Match:
+    """Records that a rule says belong together."""
+
+    rule: str
+    automatic: bool  # True: closed by the app. False: a person must decide.
+    payments: list[Payment]
+    bank_lines: list[BankLine]
+    reason: str  # one sentence a reviewer can understand
+
+
+def group_by_reference(records: list[Payment] | list[BankLine]) -> dict[str, list]:
+    """Group records that share a reference."""
+    groups = defaultdict(list)
+    for r in records:
+        groups[r.reference].append(r)
+    return groups
+
+
+def recorded_twice(payments: list[Payment], bank_lines: list[BankLine]) -> list[Match]:
+    """Rule 1: the company recorded the same reference more than once.
+
+    Return one Match for each repeated reference. It holds every payment with
+    that reference and every bank line with that reference (there may be none).
+    A person must decide, so automatic is False.
+    """
+
+    payment_refs = group_by_reference(payments)
+    bankline_refs = group_by_reference(bank_lines)
+
+    return [
+        Match(
+            rule="recorded_twice",
+            automatic=False,
+            payments=group,
+            bank_lines=bankline_refs[ref],
+            reason=f"Reference {ref} was recorded {len(group)} times.",
+        )
+        for ref, group in payment_refs.items()
+        if len(group) > 1
+    ]
+
+
+MAX_DAYS_LATE = 3
+
+
+def exact_match(payments: list[Payment], bank_lines: list[BankLine]) -> list[Match]:
+    """Rule 2: one payment and one bank line agree on everything that matters.
+
+    Return one Match for each payment where all of these are true:
+    - exactly one bank line has the same reference
+    - the amounts are equal
+    - the bank date is 0 to MAX_DAYS_LATE days after the payment date
+
+    This is the only rule allowed to close a payment without a person, so
+    automatic is True. If anything is in doubt, leave the payment out.
+    """
+    bankline_refs = group_by_reference(bank_lines)
+
+    matches = []
+    for p in payments:
+        lines = bankline_refs[p.reference]
+        if len(lines) != 1:
+            continue
+        line = lines[0]
+        if p.amount_cents == line.amount_cents and 0 <= (line.date - p.date).days <= MAX_DAYS_LATE:
+            matches.append(
+                Match(
+                    rule="exact_match",
+                    automatic=True,
+                    payments=[p],
+                    bank_lines=[line],
+                    reason=(
+                        f"Payment {p.payment_id} and bank line {line.bank_id} have the same "
+                        f"reference ({p.reference}) and amount, and the bank date is within "
+                        f"{MAX_DAYS_LATE} days of the payment date."
+                    ),
+                )
+            )
+
+    return matches
+
+
+def split_payment(payments: list[Payment], bank_lines: list[BankLine]) -> list[Match]:
+    """Rule 3: one payment reached the bank in several parts.
+
+    Return one Match for each payment where both of these are true:
+    - two or more bank lines have the same reference
+    - together, those lines add up to exactly the payment amount
+
+    The Match holds all of those bank lines. This is only a suggestion, so
+    automatic is False.
+    """
+    bankline_refs = group_by_reference(bank_lines)
+
+    matches = []
+    for p in payments:
+        lines = bankline_refs[p.reference]
+        if len(lines) > 1 and p.amount_cents == sum(line.amount_cents for line in lines):
+            bank_ids = [line.bank_id for line in lines]
+            matches.append(
+                Match(
+                    rule="split_payment",
+                    automatic=False,
+                    payments=[p],
+                    bank_lines=lines,
+                    reason=(
+                        f"Payment {p.payment_id} and bank lines {','.join(bank_ids)} have the same "
+                        f"reference ({p.reference}) and total amount."
+                    ),
+                )
+            )
+
+    return matches
+
+
+MAX_FEE_CENTS = 500
+
+
+def bank_fee(payments: list[Payment], bank_lines: list[BankLine]) -> list[Match]:
+    """Rule 4: the bank probably kept a small fee.
+
+    Return one Match for each payment where both of these are true:
+    - exactly one bank line has the same reference
+    - the bank amount is lower by 1 to MAX_FEE_CENTS cents
+
+    This is only a suggestion, so automatic is False. The reason says how much
+    is missing, for example $2.50.
+    """
+    bankline_refs = group_by_reference(bank_lines)
+
+    matches = []
+    for p in payments:
+        if len(bankline_refs[p.reference]) != 1:
+            continue
+        line = bankline_refs[p.reference][0]
+        fee = p.amount_cents - line.amount_cents
+        if 1 <= fee <= MAX_FEE_CENTS:
+            matches.append(
+                Match(
+                    rule="bank_fee",
+                    automatic=False,
+                    payments=[p],
+                    bank_lines=[line],
+                    reason=(
+                        f"Payment {p.payment_id} and bank line {line.bank_id} have the same "
+                        f"reference ({p.reference}), but the bank received ${fee / 100:.2f} less. "
+                        "This may be a bank fee."
+                    ),
+                )
+            )
+    return matches
+
+
+def one_typo_apart(first: str, second: str) -> bool:
+    """Is one small typing mistake enough to turn one reference into the other?
+
+    True when the two have the same length and either:
+    - exactly one character is different, or
+    - exactly two neighbouring characters are swapped
+    """
+    if len(first) != len(second):
+        return False
+
+    different = [i for i in range(len(first)) if first[i] != second[i]]
+    if len(different) == 1:
+        return True
+    if len(different) == 2:
+        i, j = different
+        return j == i + 1 and first[i] == second[j] and first[j] == second[i]
+    return False
+
+
+def reference_typo(payments: list[Payment], bank_lines: list[BankLine]) -> list[Match]:
+    """Rule 5: the reference was probably typed wrong.
+
+    A payment and a bank line fit each other when all of these are true:
+    - the amounts are equal
+    - the bank date is 0 to MAX_DAYS_LATE days after the payment date
+    - the references are one typo apart
+
+    Return one Match for each pair that fit each other and nothing else. If a
+    payment fits two bank lines, or a bank line fits two payments, leave them
+    all out. This is only a suggestion, so automatic is False.
+    """
+    pairs = []
+    for p in payments:
+        for b in bank_lines:
+            if (
+                p.amount_cents == b.amount_cents
+                and 0 <= (b.date - p.date).days <= MAX_DAYS_LATE
+                and one_typo_apart(p.reference, b.reference)
+            ):
+                pairs.append((p, b))
+
+    payment_counts = Counter(p.payment_id for p, b in pairs)
+    bank_counts = Counter(b.bank_id for p, b in pairs)
+    unique_pairs = []
+    for payment, bank in pairs:
+        if payment_counts[payment.payment_id] == 1 and bank_counts[bank.bank_id] == 1:
+            unique_pairs.append((payment, bank))
+
+    return [
+        Match(
+            rule="reference_typo",
+            automatic=False,
+            payments=[payment],
+            bank_lines=[bank],
+            reason=(
+                f"References {payment.reference} and {bank.reference} differ by one small typo. "
+                f"The amounts are equal, and the bank date is within {MAX_DAYS_LATE} days of the "
+                "payment date."
+            ),
+        )
+        for payment, bank in unique_pairs
+    ]
+
+
+# The order matters: a record used by one rule is not offered to the next.
+RULES = [recorded_twice, exact_match, split_payment, bank_fee, reference_typo]
+
+
+def run_rules(
+    payments: list[Payment], bank_lines: list[BankLine], rules=RULES
+) -> tuple[list[Match], list[Payment], list[BankLine]]:
+    """Run each rule in turn. Return the matches, then the records left over."""
+    matches = []
+    for rule in rules:
+        found = rule(payments, bank_lines)
+        matches.extend(found)
+        used_payments = {p.payment_id for match in found for p in match.payments}
+        used_lines = {b.bank_id for match in found for b in match.bank_lines}
+        payments = [p for p in payments if p.payment_id not in used_payments]
+        bank_lines = [b for b in bank_lines if b.bank_id not in used_lines]
+    return matches, payments, bank_lines
