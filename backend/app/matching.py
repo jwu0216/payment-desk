@@ -183,6 +183,48 @@ def bank_fee(payments: list[Payment], bank_lines: list[BankLine]) -> list[Match]
     return matches
 
 
+MAX_DAYS_TO_SUGGEST = 30
+
+
+def late_arrival(payments: list[Payment], bank_lines: list[BankLine]) -> list[Match]:
+    """Rule 5: the payment reached the bank later than rule 2 allows.
+
+    Return one Match for each payment where all of these are true:
+    - exactly one bank line has the same reference
+    - the amounts are equal
+    - the bank date is more than MAX_DAYS_LATE days after the payment date, but
+      not more than MAX_DAYS_TO_SUGGEST
+
+    This is only a suggestion, so automatic is False. It runs before the typo
+    rule because a reference that is exactly right is stronger evidence than
+    one that is nearly right.
+    """
+    bankline_refs = group_by_reference(bank_lines)
+
+    matches = []
+    for p in payments:
+        lines = bankline_refs[p.reference]
+        if len(lines) != 1:
+            continue
+        line = lines[0]
+        days_late = (line.date - p.date).days
+        if p.amount_cents == line.amount_cents and MAX_DAYS_LATE < days_late <= MAX_DAYS_TO_SUGGEST:
+            matches.append(
+                Match(
+                    rule="late_arrival",
+                    automatic=False,
+                    payments=[p],
+                    bank_lines=[line],
+                    reason=(
+                        f"Payment {p.payment_id} and bank line {line.bank_id} have the same "
+                        f"reference ({p.reference}) and amount, but the money arrived "
+                        f"{days_late} days after the payment date."
+                    ),
+                )
+            )
+    return matches
+
+
 def one_typo_apart(first: str, second: str) -> bool:
     """Is one small typing mistake enough to turn one reference into the other?
 
@@ -203,7 +245,7 @@ def one_typo_apart(first: str, second: str) -> bool:
 
 
 def reference_typo(payments: list[Payment], bank_lines: list[BankLine]) -> list[Match]:
-    """Rule 5: the reference was probably typed wrong.
+    """Rule 6: the reference was probably typed wrong.
 
     A payment and a bank line fit each other when all of these are true:
     - the amounts are equal
@@ -248,7 +290,7 @@ def reference_typo(payments: list[Payment], bank_lines: list[BankLine]) -> list[
 
 
 # The order matters: a record used by one rule is not offered to the next.
-RULES = [recorded_twice, exact_match, split_payment, bank_fee, reference_typo]
+RULES = [recorded_twice, exact_match, split_payment, bank_fee, late_arrival, reference_typo]
 
 
 def run_rules(

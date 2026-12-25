@@ -1,6 +1,6 @@
 """Checks on the matching rules. No database needed."""
 
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
 
@@ -10,6 +10,7 @@ from app.matching import (
     Payment,
     bank_fee,
     exact_match,
+    late_arrival,
     one_typo_apart,
     recorded_twice,
     reference_typo,
@@ -326,7 +327,74 @@ def test_rule_4_finds_all_ten_in_the_made_up_month(seed):
     assert found == expected and len(found) == 10
 
 
-# --- Rule 5: reference typo ---
+# --- Rule 5: late arrival ---
+
+
+def test_rule_5_finds_a_late_payment():
+    paid, bank = payment("P1", day=1), line("B1", day=8)
+    [match] = late_arrival([paid], [bank])
+    assert match.rule == "late_arrival"
+    assert match.automatic is False
+    assert match.payments == [paid]
+    assert match.bank_lines == [bank]
+    for expected in ("INV-1", "B1", "7 days"):
+        assert expected in match.reason
+
+
+@pytest.mark.parametrize(
+    "days_late, matched",
+    [
+        (-1, False),
+        (3, False),  # rule 2 closes this one
+        (4, True),
+        (30, True),  # the limit
+        (31, False),
+    ],
+)
+def test_rule_5_allows_4_to_30_days(days_late, matched):
+    paid = payment("P1", day=2)
+    bank = BankLine("B1", "INV-1", 10000, paid.date + timedelta(days=days_late))
+    assert len(late_arrival([paid], [bank])) == matched
+
+
+def test_rule_5_refuses_a_different_amount_or_reference():
+    paid = payment("P1", "INV-1", cents=10000, day=1)
+    assert late_arrival([paid], [line("B1", "INV-1", cents=9999, day=8)]) == []
+    assert late_arrival([paid], [line("B1", "INV-2", cents=10000, day=8)]) == []
+
+
+def test_rule_5_never_chooses_between_two_bank_lines():
+    lines = [line("B1", day=8), line("B2", day=9)]
+    assert late_arrival([payment("P1", day=1)], lines) == []
+
+
+def test_exact_reference_wins_over_a_typo():
+    """B1 is 1 typo from P2, but it has exactly the reference of P1."""
+    payments = [payment("P1", "INV-123456", day=1), payment("P2", "INV-123465", day=8)]
+    matches, _, _ = run_rules(payments, [line("B1", "INV-123456", day=8)])
+    [match] = matches
+    assert match.rule == "late_arrival"
+    assert match.payments[0].payment_id == "P1"
+
+
+@pytest.mark.parametrize("seed", range(1, 6))
+def test_rule_5_finds_all_six_in_the_made_up_month(seed):
+    payments, bank_lines, groups = generate(seed)
+    matches, _, _ = run_rules(payments, bank_lines)
+    found = {
+        (m.payments[0].payment_id, m.bank_lines[0].bank_id)
+        for m in matches
+        if m.rule == "late_arrival"
+    }
+    expected = {
+        (g.payments[0].payment_id, g.bank_lines[0].bank_id)
+        for g in groups
+        if g.situation == "very_late"
+    }
+    assert found == expected and len(found) == 6
+
+
+# --- Rule 6: reference typo ---
 
 
 @pytest.mark.parametrize(
@@ -348,7 +416,7 @@ def test_one_typo_apart(first, second, expected):
     assert one_typo_apart(second, first) is expected
 
 
-def test_rule_5_finds_a_typo():
+def test_rule_6_finds_a_typo():
     paid, bank = payment("P1", "INV-123456"), line("B1", "INV-124356")
     [match] = reference_typo([paid], [bank])
     assert match.rule == "reference_typo"
@@ -368,30 +436,30 @@ def test_rule_5_finds_a_typo():
         (14, False),
     ],
 )
-def test_rule_5_allows_0_to_3_days(bank_day, matched):
+def test_rule_6_allows_0_to_3_days(bank_day, matched):
     paid = payment("P1", "INV-123456", day=10)
     bank = line("B1", "INV-124356", day=bank_day)
     assert len(reference_typo([paid], [bank])) == matched
 
 
-def test_rule_5_refuses_a_different_amount():
+def test_rule_6_refuses_a_different_amount():
     paid = payment("P1", "INV-123456", cents=10000)
     bank = line("B1", "INV-124356", cents=9999)
     assert reference_typo([paid], [bank]) == []
 
 
-def test_rule_5_never_chooses_between_two_bank_lines():
+def test_rule_6_never_chooses_between_two_bank_lines():
     paid = payment("P1", "INV-123456")
     lines = [line("B1", "INV-124356"), line("B2", "INV-123465")]
     assert reference_typo([paid], lines) == []
 
 
-def test_rule_5_never_chooses_between_two_payments():
+def test_rule_6_never_chooses_between_two_payments():
     payments = [payment("P1", "INV-123456"), payment("P2", "INV-124365")]
     assert reference_typo(payments, [line("B1", "INV-124356")]) == []
 
 
-def test_rule_5_finds_two_separate_typos():
+def test_rule_6_finds_two_separate_typos():
     payments = [payment("P1", "INV-123456"), payment("P2", "INV-777123")]
     lines = [line("B1", "INV-777132"), line("B2", "INV-124356")]
     pairs = {
@@ -401,7 +469,7 @@ def test_rule_5_finds_two_separate_typos():
 
 
 @pytest.mark.parametrize("seed", range(1, 6))
-def test_rule_5_finds_all_fifteen_in_the_made_up_month(seed):
+def test_rule_6_finds_all_fifteen_in_the_made_up_month(seed):
     payments, bank_lines, groups = generate(seed)
     matches, _, _ = run_rules(
         payments,
