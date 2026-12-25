@@ -8,12 +8,14 @@ pages instead, and passes /api on in the same way.
 
 from starlette.applications import Starlette
 from starlette.exceptions import HTTPException
+from starlette.middleware import Middleware
 from starlette.routing import Mount
 from starlette.staticfiles import StaticFiles
 
 from app import demo
 from app.api import app as api
 from app.database import PROJECT_FOLDER
+from app.front_door import FrontDoor
 
 PAGES = PROJECT_FOLDER / "frontend" / "dist"
 
@@ -45,5 +47,6 @@ class Pages(StaticFiles):
 def make_site(pages=PAGES) -> Starlette:
     demo.is_on()  # a wrong setting should stop the start, not the first visitor
     return Starlette(
-        routes=[Mount("/api", app=api), Mount("/", app=Pages(directory=pages, html=True))]
+        routes=[Mount("/api", app=api), Mount("/", app=Pages(directory=pages, html=True))],
+        middleware=[Middleware(FrontDoor)],
     )

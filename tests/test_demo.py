@@ -11,6 +11,7 @@ from sqlalchemy.exc import ProgrammingError
 
 from app import demo
 from app.api import app, get_engine
+from app.front_door import find_visitor
 from app.site import make_site
 from demo_data import create_account, restore_sample, seconds_until_reset
 
@@ -223,3 +224,44 @@ def test_the_next_reset_is_always_ahead():
     exactly = datetime(2026, 9, 1, 8, 0, tzinfo=UTC)
     assert seconds_until_reset(before) == 60
     assert seconds_until_reset(exactly) == 24 * 60 * 60
+
+
+def test_only_cloudfront_can_reach_the_public_server(demo_on, client, tmp_path, monkeypatch):
+    monkeypatch.setenv("ORIGIN_SECRET", "s3cret")
+    (tmp_path / "index.html").write_text("the page")
+    site = TestClient(make_site(tmp_path))
+    for address in ("/", "/api/settings"):
+        assert site.get(address).status_code == 403
+        assert site.get(address, headers={"X-Origin-Secret": "wrong"}).status_code == 403
+        assert site.get(address, headers={"X-Origin-Secret": "s3cret"}).status_code == 200
+    # The health check comes from inside the container, without the secret.
+    inside = TestClient(make_site(tmp_path), client=("127.0.0.1", 1))
+    assert inside.get("/api/health").status_code == 200
+
+
+@pytest.mark.parametrize(
+    "forwarded, visitor",
+    [
+        ("1.2.3.4", "1.2.3.4"),
+        ("9.9.9.9, 8.8.8.8, 1.2.3.4", "1.2.3.4"),  # the visitor made up the first two
+        ("2001:db8:1:2:3:4:5:6", "2001:db8:1:2::/64"),
+        ("nonsense", "unknown"),
+        ("", "unknown"),
+    ],
+)
+def test_the_visitor_is_the_address_cloudfront_added(forwarded, visitor):
+    assert find_visitor([(b"x-forwarded-for", forwarded.encode())]) == visitor
+
+
+def test_a_made_up_address_does_not_avoid_the_limit(demo_on, client, tmp_path, monkeypatch):
+    monkeypatch.setenv("ORIGIN_SECRET", "s3cret")
+    monkeypatch.setattr(demo, "REQUESTS_PER_MINUTE", 3)
+    monkeypatch.setattr(demo.time, "time", lambda: 10**10)  # a minute no other test uses
+    site = TestClient(make_site(tmp_path))
+
+    def ask(forwarded):
+        headers = {"X-Origin-Secret": "s3cret", "X-Forwarded-For": forwarded}
+        return site.get("/api/settings", headers=headers).status_code
+
+    assert [ask(f"9.9.9.{i}, 1.2.3.4") for i in range(4)] == [200, 200, 200, 429]
+    assert ask("5.6.7.8") == 200

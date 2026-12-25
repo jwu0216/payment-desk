@@ -1,0 +1,22 @@
+# What is different on the public server. It is added on top of compose.yaml.
+#
+# deploy/setup_server.sh writes the passwords to .env on the server. With ":?"
+# the demo refuses to start if one is missing, so the public passwords in
+# compose.yaml can't end up there by mistake.
+
+x-image: &image
+  build: !reset null
+  image: ${IMAGE:-ghcr.io/jwu0216/payment-desk:latest}
+
+services:
+  database:
+    environment:
+      POSTGRES_PASSWORD: ${OWNER_PASSWORD:?is missing from .env}
+  load: *image
+  nightly: *image
+  web:
+    <<: *image
+    environment:
+      DATABASE_URL: postgresql+psycopg://visitor:${WEB_PASSWORD:?is missing from .env}@database/payment_desk
+      ORIGIN_SECRET: ${ORIGIN_SECRET:?is missing from .env}
+    ports: !override ["80:8000"]

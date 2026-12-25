@@ -4,6 +4,8 @@ Payment desk compares a company's payment records with its bank statement. Most 
 
 The app closes the matches that are certain and puts the rest in a queue for a person to check. The case page marks what differs between the two sides, and every decision is saved with the reviewer's name and reason.
 
+[Watch a one-minute video of the app](https://youtu.be/f5rE6asKsFs)
+
 ![A case where two digits of the reference are swapped](docs/images/case.png)
 
 All the data is made up. The project has no real users or customers.
@@ -151,6 +153,7 @@ The last one needs Chrome. It imports two files, approves a case and finds it in
 | `frontend/src` | The web pages (React, TypeScript) |
 | `scripts` | The data generator, the scoring script and a check of the running demo |
 | `tests`, `frontend/e2e` | Python tests and the browser test |
+| `Dockerfile`, `compose.yaml`, `deploy` | The demo in Docker, and the files that put it on AWS |
 | `docs/requirements.md` | What the app must do, as user stories |
 
 ## Not done yet

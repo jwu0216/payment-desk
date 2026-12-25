@@ -76,3 +76,20 @@ jobs:
       - run: docker stats --no-stream # how much memory each part uses
       - if: failure()
         run: docker compose logs
+
+  # Stores the image where the server can download it. The server is too small to
+  # build it. This runs only when every test above has passed.
+  image:
+    needs: [python, web, demo]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+      - run: docker build --tag "$IMAGE:latest" --tag "$IMAGE:${{ github.sha }}" .
+      - run: docker push --all-tags "$IMAGE"

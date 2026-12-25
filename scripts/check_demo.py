@@ -34,7 +34,8 @@ def ask(address: str, body: dict | None = None):
 
 
 def wait_until_ready(address: str) -> None:
-    for _ in range(60):
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline:
         try:
             if ask(address + "/api/health")[0] == 200:
                 return

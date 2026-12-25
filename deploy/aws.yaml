@@ -1,0 +1,130 @@
+# Everything the public demo needs on AWS, in one file for CloudFormation.
+#
+# CloudFormation reads it, creates each part, and can delete them all together.
+#
+#   visitor --https--> CloudFront --http--> server (web app, PostgreSQL)
+
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Payment desk, a public demo with made-up data
+
+Parameters:
+  CloudFrontPrefixList:
+    Type: String
+    AllowedPattern: pl-[0-9a-f]+
+    Description: >-
+      The ID of com.amazonaws.global.cloudfront.origin-facing. Find it under VPC,
+      Managed prefix lists.
+  OriginSecret:
+    Type: String
+    NoEcho: true
+    AllowedPattern: "[A-Za-z0-9]{32,64}"
+    Description: 32 to 64 random letters and digits. Only CloudFront and the server know it.
+  Ubuntu:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id
+    Description: Leave this as it is. It finds the newest Ubuntu 24.04.
+
+Rules:
+  Region:
+    Assertions:
+      - Assert: !Not [!Equals [!Ref AWS::Region, us-east-1]]
+        AssertDescription: Server names have another format in us-east-1. Use ca-central-1.
+
+Resources:
+  # Only CloudFront can reach the server, and only its web port. There is no SSH.
+  Firewall:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Web requests from CloudFront only
+      SecurityGroupIngress:
+        - Description: CloudFront
+          IpProtocol: tcp
+          FromPort: 80
+          ToPort: 80
+          SourcePrefixListId: !Ref CloudFrontPrefixList
+
+  # Lets the account's owner open a terminal on the server from the AWS website.
+  ServerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: ec2.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub arn:${AWS::Partition}:iam::aws:policy/AmazonSSMManagedInstanceCore
+
+  ServerProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles: [!Ref ServerRole]
+
+  Server:
+    Type: AWS::EC2::Instance
+    Properties:
+      InstanceType: t3.micro
+      ImageId: !Ref Ubuntu
+      IamInstanceProfile: !Ref ServerProfile
+      SecurityGroupIds: [!GetAtt Firewall.GroupId]
+      # When it is busy for long, slow down instead of charging extra.
+      CreditSpecification: { CPUCredits: standard }
+      # With one hop, the containers can't ask AWS for the server's own access.
+      MetadataOptions: { HttpTokens: required, HttpPutResponseHopLimit: 1 }
+      BlockDeviceMappings:
+        - DeviceName: /dev/sda1
+          Ebs: { VolumeSize: 12, VolumeType: gp3, Encrypted: true }
+      Tags:
+        - { Key: Name, Value: payment-desk }
+      UserData:
+        Fn::Base64: !Sub |
+          #!/bin/bash
+          set -e
+          git clone https://github.com/jwu0216/payment-desk.git /opt/payment-desk
+          ORIGIN_SECRET='${OriginSecret}' /opt/payment-desk/deploy/setup_server.sh
+
+  # An address that stays the same when the server restarts.
+  Address:
+    Type: AWS::EC2::EIP
+    Properties:
+      InstanceId: !Ref Server
+
+  Site:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Enabled: true
+        Comment: Payment desk demo
+        HttpVersion: http2and3
+        IPV6Enabled: true
+        PriceClass: PriceClass_100
+        Origins:
+          - Id: server
+            # AWS names the server after its address: 1.2.3.4 is ec2-1-2-3-4.
+            DomainName: !Sub
+              - ec2-${Name}.${AWS::Region}.compute.${AWS::URLSuffix}
+              - Name: !Join ["-", !Split [".", !GetAtt Address.PublicIp]]
+            CustomOriginConfig: { OriginProtocolPolicy: http-only }
+            OriginCustomHeaders:
+              - { HeaderName: X-Origin-Secret, HeaderValue: !Ref OriginSecret }
+        # The IDs below are ready-made AWS policies.
+        DefaultCacheBehavior:
+          TargetOriginId: server
+          ViewerProtocolPolicy: redirect-to-https
+          AllowedMethods: [GET, HEAD, OPTIONS, PUT, PATCH, POST, DELETE]
+          Compress: true
+          CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad # CachingDisabled
+          OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac # AllViewerExceptHostHeader
+        CacheBehaviors:
+          # These files never change under the same name, so CloudFront keeps a copy.
+          - PathPattern: /assets/*
+            TargetOriginId: server
+            ViewerProtocolPolicy: redirect-to-https
+            Compress: true
+            CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6 # CachingOptimized
+
+Outputs:
+  SiteAddress:
+    Description: Open this about five minutes after the stack is complete
+    Value: !Sub https://${Site.DomainName}
