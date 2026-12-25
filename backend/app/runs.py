@@ -6,7 +6,7 @@ from collections import Counter, defaultdict
 from sqlalchemy import Connection, Engine, text
 
 from app.cases import SYSTEM, close_case, lock_queue, open_case, save_match
-from app.matching import BankLine, Payment, repeat_warning, run_rules
+from app.matching import BankLine, Payment, clean_reference, repeat_warning, run_rules
 
 # The share of automatic matches that a person checks anyway. With real data
 # there is no answer key, so this is how a rule that goes wrong gets noticed.
@@ -28,23 +28,29 @@ FIND_PAYMENTS = text("""
 FIND_BANK_LINES = text("""
     SELECT b.id, b.bank_id, b.reference, b.amount_cents, b.date
     FROM bank_lines AS b
-    WHERE NOT EXISTS (SELECT 1 FROM match_items WHERE bank_line_id = b.id)
+    WHERE b.amount_cents > 0
+      AND NOT EXISTS (SELECT 1 FROM match_items WHERE bank_line_id = b.id)
       AND NOT EXISTS (
           SELECT 1 FROM cases WHERE bank_line_id = b.id AND status = 'closed'
       )
     ORDER BY b.id
 """)
 
-# Earlier records with the same reference as a waiting one. A blank reference
-# says nothing, so it never counts as a repeat.
-FIND_USED_BEFORE = text("""
-    SELECT reference, payment_id AS record_id
-    FROM ledger_payments
-    WHERE reference = ANY(:references) AND id <> ALL(:waiting_payments)
+# Every reference in use, to notice one that comes back. Money going out is not
+# a payment, so it is looked at on its own below.
+FIND_REFERENCES = text("""
+    SELECT 'company' AS side, id, payment_id AS record_id, reference FROM ledger_payments
     UNION ALL
-    SELECT reference, bank_id
-    FROM bank_lines
-    WHERE reference = ANY(:references) AND id <> ALL(:waiting_lines)
+    SELECT 'bank', id, bank_id, reference FROM bank_lines WHERE amount_cents > 0
+""")
+
+# Money that left the account and has no case yet.
+FIND_MONEY_OUT = text("""
+    SELECT b.id, b.bank_id, b.reference
+    FROM bank_lines AS b
+    WHERE b.amount_cents < 0
+      AND NOT EXISTS (SELECT 1 FROM cases WHERE bank_line_id = b.id)
+    ORDER BY b.id
 """)
 
 # Cases left open by an earlier run because no match was found at the time.
@@ -73,7 +79,8 @@ def run_matching(engine: Engine, spot_check_share: float = SPOT_CHECK_SHARE) -> 
         payment_keys = {row.payment_id: row.id for row in payment_rows}
         bank_keys = {row.bank_id: row.id for row in bank_rows}
 
-        used_before = _find_used_before(connection, payment_rows, bank_rows)
+        references = connection.execute(FIND_REFERENCES).all()
+        used_before = _find_used_before(references, payment_rows, bank_rows)
         matches, payments_left, lines_left = run_rules(
             [
                 Payment(r.payment_id, r.reference, r.amount_cents, r.date, r.customer_id)
@@ -119,37 +126,65 @@ def run_matching(engine: Engine, spot_check_share: float = SPOT_CHECK_SHARE) -> 
             key = payment_keys[payment.payment_id]
             if key not in waiting_payments:
                 note = "No rule found a bank line for this payment."
-                if payment.reference in used_before:
-                    note += " " + repeat_warning(payment.reference, used_before[payment.reference])
+                reference = clean_reference(payment.reference)
+                if reference in used_before:
+                    note += " " + repeat_warning(reference, used_before[reference])
                 open_case(connection, "unmatched_payment", note, ledger_payment_id=key)
                 counts["unmatched_payments"] += 1
         for line in lines_left:
             key = bank_keys[line.bank_id]
             if key not in waiting_lines:
                 note = "No rule found a company record for this bank line."
-                if line.reference in used_before:
-                    note += " " + repeat_warning(line.reference, used_before[line.reference])
+                reference = clean_reference(line.reference)
+                if reference in used_before:
+                    note += " " + repeat_warning(reference, used_before[reference])
                 open_case(connection, "unmatched_bank_line", note, bank_line_id=key)
                 counts["unmatched_bank_lines"] += 1
 
-    names = ("automatic", "spot_checks", "suggested", "unmatched_payments", "unmatched_bank_lines")
+        counts["returned_payments"] = _open_returned_payments(connection, references)
+
+    names = (
+        "automatic",
+        "spot_checks",
+        "suggested",
+        "unmatched_payments",
+        "unmatched_bank_lines",
+        "returned_payments",
+    )
     return {name: counts[name] for name in names}
 
 
-def _find_used_before(connection: Connection, payment_rows, bank_rows) -> dict[str, list[str]]:
+def _find_used_before(references, payment_rows, bank_rows) -> dict[str, list[str]]:
     """Map each reference that was used by an earlier record to those records."""
-    rows = connection.execute(
-        FIND_USED_BEFORE,
-        {
-            "references": list({r.reference for r in [*payment_rows, *bank_rows]} - {""}),
-            "waiting_payments": [r.id for r in payment_rows],
-            "waiting_lines": [r.id for r in bank_rows],
-        },
-    )
+    waiting = {("company", r.id) for r in payment_rows} | {("bank", r.id) for r in bank_rows}
     used_before = defaultdict(list)
-    for row in rows:
-        used_before[row.reference].append(row.record_id)
+    for row in references:
+        # A blank reference says nothing, so it never counts as a repeat.
+        if row.reference and (row.side, row.id) not in waiting:
+            used_before[clean_reference(row.reference)].append(row.record_id)
     return dict(used_before)
+
+
+def _open_returned_payments(connection: Connection, references) -> int:
+    """Open a case when money goes out with the reference of a company record.
+
+    The payment may have bounced or been refunded, so the bill may still be owed.
+    """
+    bills = defaultdict(list)
+    for row in references:
+        if row.side == "company":
+            bills[clean_reference(row.reference)].append(row.record_id)
+    opened = 0
+    for line in connection.execute(FIND_MONEY_OUT).all():
+        payment_ids = bills.get(clean_reference(line.reference))
+        if payment_ids:
+            note = (
+                f"Money left the account with the reference of {', '.join(payment_ids)}. "
+                "Check whether that payment was returned."
+            )
+            open_case(connection, "money_returned", note, bank_line_id=line.id)
+            opened += 1
+    return opened
 
 
 def _check_both_files(connection: Connection) -> None:

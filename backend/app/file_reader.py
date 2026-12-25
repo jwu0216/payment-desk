@@ -57,9 +57,10 @@ class ReadResult:
     row_count: int = 0  # every row under the header, good or bad
 
 
-def parse_amount(text: str) -> int:
+def parse_amount(text: str, negative_allowed: bool = False) -> int:
     """Turn "1,234.5" into 123450 cents without ever using a decimal number."""
-    match = AMOUNT_PATTERN.fullmatch(text)
+    negative = negative_allowed and text.startswith("-")
+    match = AMOUNT_PATTERN.fullmatch(text[1:] if negative else text)
     if match is None:
         raise ValueError(f'"{text}" is not a valid amount. Use digits only, for example 1200.00.')
     dollars, cents = match.group(1).replace(",", ""), match.group(2) or ""
@@ -67,8 +68,10 @@ def parse_amount(text: str) -> int:
         raise ValueError(f'"{text}" is too large.')
     total = int(dollars) * 100 + int(cents.ljust(2, "0"))
     if total == 0:
-        raise ValueError("The amount must be more than zero.")
-    return total
+        raise ValueError(
+            "The amount can't be zero." if negative_allowed else "The amount must be above zero."
+        )
+    return -total if negative else total
 
 
 def parse_date(text: str) -> date:
@@ -201,7 +204,8 @@ def _check_row(text: dict[str, str], kind: str, row_number: int) -> tuple[dict, 
             if value == "" and not COLUMNS[kind][column]:
                 raise ValueError("This cell is blank.")
             if column == "amount":
-                row["amount_cents"] = parse_amount(value)
+                # On a bank statement, a minus sign means money going out.
+                row["amount_cents"] = parse_amount(value, negative_allowed=kind == "bank")
             elif column == "date":
                 row["date"] = parse_date(value)
             else:

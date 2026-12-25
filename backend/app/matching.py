@@ -4,6 +4,7 @@ A rule receives only the records that no earlier rule has used, and returns the
 matches it found. Rules don't touch the database, so they are easy to test.
 """
 
+import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass, replace
 from datetime import date
@@ -40,6 +41,22 @@ class Match:
     payments: list[Payment]
     bank_lines: list[BankLine]
     reason: str  # one sentence a reviewer can understand
+
+
+# INV or INVOICE, then maybe a space or a mark, then the number. The end makes
+# sure that the whole number was found: "INV-123 456" is left as it is.
+INVOICE_NUMBER = re.compile(
+    r"(?<![A-Z0-9])INV(?:OICE)?[ \-_#.:/]*([0-9]+)(?![A-Z0-9]|[ \-_.:/]+[0-9])"
+)
+
+
+def clean_reference(text: str) -> str:
+    """Write a reference the usual way: "Payment inv 123456" -> "INV-123456".
+
+    Text that doesn't hold exactly one invoice number is returned unchanged.
+    """
+    numbers = set(INVOICE_NUMBER.findall(text.upper()))
+    return f"INV-{numbers.pop()}" if len(numbers) == 1 else text
 
 
 def group_by_reference(records: list[Payment] | list[BankLine]) -> dict[str, list]:
@@ -383,6 +400,34 @@ def repeat_warning(reference: str, record_ids: list[str]) -> str:
     )
 
 
+def restore_references(
+    match: Match, payments: dict[str, Payment], bank_lines: dict[str, BankLine]
+) -> Match:
+    """Put back the references as they were written, and mention any that differ.
+
+    An automatic match then goes to a person, because the app had to interpret
+    the text to find it.
+    """
+    originals = [payments[p.payment_id] for p in match.payments]
+    original_lines = [bank_lines[b.bank_id] for b in match.bank_lines]
+    notes = [
+        f'{record_id} has the reference written as "{reference}".'
+        for record_id, reference in [
+            *((p.payment_id, p.reference) for p in originals),
+            *((b.bank_id, b.reference) for b in original_lines),
+        ]
+        if reference != clean_reference(reference)
+    ]
+    return replace(
+        match,
+        rule="reference_style" if notes and match.automatic else match.rule,
+        automatic=match.automatic and not notes,
+        payments=originals,
+        bank_lines=original_lines,
+        reason=" ".join([match.reason, *notes]),
+    )
+
+
 # The order matters: a record used by one rule is not offered to the next.
 RULES = [
     recorded_twice,
@@ -405,7 +450,14 @@ def run_rules(
 
     The rules see only records that are still waiting. `used_before` tells which
     references were already used by earlier records, and by which ones.
+
+    The rules get every reference written the usual way. Money going out can't
+    pay a bill, so those bank lines are left out completely.
     """
+    all_payments = {p.payment_id: p for p in payments}
+    all_lines = {b.bank_id: b for b in bank_lines if b.amount_cents > 0}
+    payments = [replace(p, reference=clean_reference(p.reference)) for p in all_payments.values()]
+    bank_lines = [replace(b, reference=clean_reference(b.reference)) for b in all_lines.values()]
     matches = []
     for rule in rules:
         found = rule(payments, bank_lines)
@@ -414,5 +466,12 @@ def run_rules(
         used_lines = {b.bank_id for match in found for b in match.bank_lines}
         payments = [p for p in payments if p.payment_id not in used_payments]
         bank_lines = [b for b in bank_lines if b.bank_id not in used_lines]
-    matches = [check_for_repeats(match, used_before or {}) for match in matches]
-    return matches, payments, bank_lines
+    matches = [
+        restore_references(check_for_repeats(match, used_before or {}), all_payments, all_lines)
+        for match in matches
+    ]
+    return (
+        matches,
+        [all_payments[p.payment_id] for p in payments],
+        [all_lines[b.bank_id] for b in bank_lines],
+    )

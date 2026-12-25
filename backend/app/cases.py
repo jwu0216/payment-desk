@@ -28,10 +28,11 @@ ADD_EVENT = text("""
 
 # The company amount is what was owed, so it is shown when there is one. Several
 # bills paid together are added up, but a bill recorded twice is owed only once.
+# Money going out is negative. The queue shows and filters its size.
 CASE_AMOUNT = """
     CAST(COALESCE(CASE WHEN c.type = 'recorded_twice' THEN max(p.amount_cents)
                   ELSE sum(p.amount_cents) END,
-             max(b.amount_cents)) AS BIGINT)
+             abs(max(b.amount_cents))) AS BIGINT)
 """
 
 FILTERED_CASES = f"""
@@ -111,10 +112,11 @@ FIND_CANDIDATES = text("""
     JOIN cases AS other
       ON other.status = 'open'
      AND other.match_id IS NULL
+     AND other.type <> 'money_returned'
      AND (other.bank_line_id IS NULL) = (this.ledger_payment_id IS NULL)
     LEFT JOIN ledger_payments AS p ON p.id = other.ledger_payment_id
     LEFT JOIN bank_lines AS b ON b.id = other.bank_line_id
-    WHERE this.id = :case_id AND this.match_id IS NULL
+    WHERE this.id = :case_id AND this.match_id IS NULL AND this.type <> 'money_returned'
     ORDER BY abs(COALESCE(p.amount_cents, b.amount_cents)
                  - COALESCE(my_payment.amount_cents, my_line.amount_cents)),
              abs(COALESCE(p.date, b.date) - COALESCE(my_payment.date, my_line.date)),
@@ -260,6 +262,8 @@ def link_cases(
                 raise CaseAlreadyClosed(f"Case {case['id']} is already closed.")
             if case["match_id"] is not None:
                 raise DecisionNotAllowed(f"Case {case['id']} already has a suggested match.")
+            if case["type"] == "money_returned":
+                raise DecisionNotAllowed(f"Case {case['id']} is about money going out.")
 
         payment_ids = [c["ledger_payment_id"] for c in cases if c["ledger_payment_id"]]
         line_ids = [c["bank_line_id"] for c in cases if c["bank_line_id"]]

@@ -20,6 +20,8 @@ export const CASE_TYPES: Record<string, string> = {
   late_arrival: 'Late arrival',
   combined_payment: 'Combined payment',
   reference_typo: 'Reference typo',
+  reference_style: 'Reference written differently',
+  money_returned: 'Money returned',
   spot_check: 'Spot check',
   unmatched_payment: 'Payment without a match',
   unmatched_bank_line: 'Bank line without a match',

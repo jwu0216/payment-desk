@@ -31,6 +31,9 @@ PLAN = {
     "two_bills_together": (5, "review", "no"),
     "three_bills_together": (3, "review", "no"),
     "bills_blank_reference": (3, "review", "yes"),
+    "other_reference_style": (10, "review", "no"),
+    "money_out": (4, "ignore", "no"),
+    "returned_payment": (2, "review", "no"),
 }
 
 COMPANY = "sample_data/company_records.csv"
@@ -73,8 +76,8 @@ def test_different_seeds_give_different_data(tmp_path):
 def test_files_have_the_planned_rows_and_columns(tmp_path):
     write_files(1, tmp_path)
     company, bank = read_rows(tmp_path / COMPANY), read_rows(tmp_path / BANK)
-    assert len(company) == 530
-    assert len(bank) == 519
+    assert len(company) == 540
+    assert len(bank) == 535
     assert list(company[0]) == [
         "payment_id",
         "reference",
@@ -118,7 +121,15 @@ def test_answer_key_matches_the_plan_and_covers_every_row_once(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "cents, text", [(5, "0.05"), (150, "1.50"), (4999, "49.99"), (900000, "9000.00")]
+    "cents, text",
+    [
+        (5, "0.05"),
+        (-5, "-0.05"),
+        (-12345, "-123.45"),
+        (150, "1.50"),
+        (4999, "49.99"),
+        (900000, "9000.00"),
+    ],
 )
 def test_cents_are_written_exactly(cents, text):
     assert cents_to_text(cents) == text
@@ -127,12 +138,14 @@ def test_cents_are_written_exactly(cents, text):
 @pytest.mark.parametrize("seed", SEEDS)
 def test_every_row_has_whole_cents_and_a_date_in_the_month(seed):
     payments, bank_lines, _ = generate(seed)
-    assert len(payments) == 530
-    assert len(bank_lines) == 519
+    assert len(payments) == 540
+    assert len(bank_lines) == 535
     for row in payments + bank_lines:
         assert type(row.amount_cents) is int
-        assert row.amount_cents > 0
         assert date(2026, 9, 1) <= row.date <= date(2026, 9, 30)
+    assert all(p.amount_cents > 0 for p in payments)
+    assert sum(b.amount_cents < 0 for b in bank_lines) == 6  # charges and returned payments
+    assert all(b.amount_cents != 0 for b in bank_lines)
 
 
 # --- Each situation really is what its label says ---
@@ -250,9 +263,32 @@ def test_unrelated_records_never_share_a_reference(seed):
     _, _, groups = generate(seed)
     seen = set()
     for group in groups:
+        if group.situation == "returned_payment":
+            continue  # this one repeats a reference on purpose
         references = {r.reference for r in group.payments + group.bank_lines} - {""}
         assert not references & seen
         seen |= references
+
+
+@pytest.mark.parametrize("seed", SEEDS)
+def test_references_written_in_another_style(seed):
+    for group in groups_for(seed, "other_reference_style"):
+        assert differences(group) == (False, 0, 0)
+        digits = group.payments[0].reference.removeprefix("INV-")
+        assert group.bank_lines[0].reference.endswith(digits)
+
+
+@pytest.mark.parametrize("seed", SEEDS)
+def test_money_going_out(seed):
+    for group in groups_for(seed, "money_out"):
+        [line] = group.bank_lines
+        assert group.payments == [] and line.reference == "" and line.amount_cents < 0
+    clean = {g.bank_lines[0].reference: g.bank_lines[0] for g in groups_for(seed, "clean")}
+    for group in groups_for(seed, "returned_payment"):
+        [line] = group.bank_lines
+        paid = clean[line.reference]
+        assert line.amount_cents == -paid.amount_cents
+        assert line.date > paid.date
 
 
 # --- The broken file ---

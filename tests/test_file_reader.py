@@ -106,6 +106,25 @@ def test_invalid_amounts(text):
         parse_amount(text)
 
 
+@pytest.mark.parametrize("text, cents", [("-20.00", -2000), ("-1,200.5", -120050), ("7", 700)])
+def test_bank_amounts_can_be_negative(text, cents):
+    assert parse_amount(text, negative_allowed=True) == cents
+
+
+@pytest.mark.parametrize("text", ["-", "--5.00", "-0.00", "0", "(5.00)", "- 5.00"])
+def test_invalid_bank_amounts(text):
+    with pytest.raises(ValueError):
+        parse_amount(text, negative_allowed=True)
+
+
+def test_only_the_bank_file_takes_negative_amounts():
+    bank = b"bank_id,reference,amount,date,description\nB1,,-20.00,2026-09-01,FEE\n"
+    assert read_file("b.csv", bank, "bank").rows[0]["amount_cents"] == -2000
+    company = b"payment_id,reference,customer_id,amount,date\nP1,INV-1,C1,-20.00,2026-09-01\n"
+    [error] = read_file("c.csv", company, "company").errors
+    assert error.column == "amount"
+
+
 def test_dates():
     assert parse_date("2026-09-30") == date(2026, 9, 30)
     for text in ("2026-02-31", "31/02/2026", "03/04/2026", "20260930", "2026-9-3"):

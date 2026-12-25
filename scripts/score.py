@@ -31,7 +31,7 @@ class Group:
     """One row of the answer key: records that truly belong together."""
 
     situation: str
-    expected: str  # "automatic" or "review"
+    expected: str  # "automatic", "review" or "ignore"
     payment_ids: frozenset[str]
     bank_ids: frozenset[str]
 

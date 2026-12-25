@@ -53,8 +53,8 @@ def test_good_files_are_saved_exactly(engine, samples):
     """,
     ) == [(b.bank_id, b.reference, b.amount_cents, b.date, b.description) for b in bank_lines]
     assert query(engine, "SELECT kind, file_name, status, row_count FROM imports ORDER BY id") == [
-        ("company", "company_records.csv", "loaded", 530),
-        ("bank", "bank_statement.csv", "loaded", 519),
+        ("company", "company_records.csv", "loaded", 540),
+        ("bank", "bank_statement.csv", "loaded", 535),
     ]
 
 
@@ -77,7 +77,7 @@ def test_same_file_twice_does_not_double_the_payments(engine, samples):
     second = import_file(engine, "another name.csv", path.read_bytes(), "company")
     assert second.status == "refused"
     assert [e.problem for e in second.errors] == ["This file was already imported (import 1)."]
-    assert count(engine, "ledger_payments") == 530
+    assert count(engine, "ledger_payments") == 540
 
 
 def test_same_file_uploaded_at_the_same_moment(engine, samples):
@@ -90,7 +90,7 @@ def test_same_file_uploaded_at_the_same_moment(engine, samples):
     assert sorted(r.status for r in results) == ["loaded", "refused", "refused", "refused"]
     for refused in (r for r in results if r.status == "refused"):
         assert "already imported" in refused.errors[0].problem
-    assert count(engine, "ledger_payments") == 530
+    assert count(engine, "ledger_payments") == 540
 
 
 def test_new_file_with_an_old_payment_is_refused_whole(engine):
@@ -144,3 +144,11 @@ def test_database_itself_refuses_a_bad_amount(engine, cents):
         connection.execute(
             text("UPDATE ledger_payments SET amount_cents = :cents"), {"cents": cents}
         )
+
+
+def test_bank_line_of_zero_is_refused_by_the_database(engine):
+    bank = b"bank_id,reference,amount,date,description\nB1,,-20.00,2026-09-01,FEE\n"
+    assert import_file(engine, "b.csv", bank, "bank").status == "loaded"
+    assert query(engine, "SELECT amount_cents FROM bank_lines") == [(-2000,)]
+    with pytest.raises(IntegrityError), engine.begin() as connection:
+        connection.execute(text("UPDATE bank_lines SET amount_cents = 0"))

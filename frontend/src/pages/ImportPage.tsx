@@ -40,6 +40,7 @@ export default function ImportPage() {
               <li>{result.suggested} suggested matches to review</li>
               <li>{result.unmatched_payments} payments without a match</li>
               <li>{result.unmatched_bank_lines} bank lines without a match</li>
+              <li>{result.returned_payments} payments that may have been returned</li>
             </ul>
             <Link to="/cases">Open the review queue</Link>
           </div>

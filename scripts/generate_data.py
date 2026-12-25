@@ -31,6 +31,7 @@ COMMON_AMOUNTS_CENTS = [4999, 9900, 12500, 25000, 50000]
 FEES_CENTS = [150, 250, 500]
 CUSTOMERS = [f"C{number:03d}" for number in range(1, 81)]
 DESCRIPTIONS = ["E-TRANSFER", "WIRE TRANSFER", "DIRECT DEPOSIT", "BILL PAYMENT"]
+CHARGES = ["SERVICE CHARGE", "WIRE FEE", "PAYROLL", "RENT"]
 
 COMPANY_COLUMNS = ["payment_id", "reference", "customer_id", "amount", "date"]
 BANK_COLUMNS = ["bank_id", "reference", "amount", "date", "description"]
@@ -64,7 +65,7 @@ class Group:
     """Records that truly belong together: one row of the answer key."""
 
     situation: str
-    expected: str  # "automatic" or "review"
+    expected: str  # "automatic", "review", or "ignore" when nobody needs to act
     hard: bool
     payments: list[Payment]
     bank_lines: list[BankLine]
@@ -221,7 +222,34 @@ class DataMaker:
         line.reference = ""
         return bills, [line]
 
+    def other_reference_style(self):
+        """The right reference, but not written the way the company writes it."""
+        payment = self.new_payment()
+        line = self.bank_line_for(payment)
+        number = payment.reference.removeprefix("INV-")
+        line.reference = self.random.choice(
+            [f"inv-{number}", f"INV{number}", f"INV {number}", f"Payment INV-{number}"]
+        )
+        return [payment], [line]
+
+    def money_out(self):
+        """The company pays someone, or the bank takes a charge."""
+        day = FIRST_DAY + timedelta(days=self.random.randint(0, (LAST_DAY - FIRST_DAY).days))
+        cents = self.random.randint(500, 300000)
+        return [], [BankLine("", -cents, day, self.random.choice(CHARGES))]
+
     # --- The whole month ---
+
+    def returned_payments(self, clean: list[Group], count: int) -> list[Group]:
+        """The money of a payment that matched leaves the account again."""
+        early = [g for g in clean if g.bank_lines[0].date <= LAST_DAY - timedelta(days=5)]
+        returned = []
+        for group in self.random.sample(early, count):
+            [paid] = group.bank_lines
+            day = paid.date + timedelta(days=self.random.randint(1, 5))
+            line = BankLine(paid.reference, -paid.amount_cents, day, "RETURNED PAYMENT")
+            returned.append(Group("returned_payment", "review", False, [], [line]))
+        return returned
 
     def same_amount_same_day_pair(self) -> list[Group]:
         """Two separate payments that only their references can tell apart."""
@@ -256,6 +284,8 @@ class DataMaker:
             (self.two_bills_together, 5, "review", False),
             (self.three_bills_together, 3, "review", False),
             (self.bills_blank_reference, 3, "review", True),
+            (self.other_reference_style, 10, "review", False),
+            (self.money_out, 4, "ignore", False),
         ]
         groups = []
         for make, count, expected, hard in plan:
@@ -264,6 +294,8 @@ class DataMaker:
                 groups.append(Group(make.__name__, expected, hard, payments, bank_lines))
         for _ in range(5):
             groups.extend(self.same_amount_same_day_pair())
+        clean = [group for group in groups if group.situation == "clean"]
+        groups.extend(self.returned_payments(clean, 2))
         return groups
 
     def assign_ids(self, groups: list[Group]) -> tuple[list[Payment], list[BankLine]]:
@@ -294,7 +326,8 @@ def generate(seed: int) -> tuple[list[Payment], list[BankLine], list[Group]]:
 
 def cents_to_text(cents: int) -> str:
     """Write cents as dollars without using a decimal number: 5 -> "0.05"."""
-    return f"{cents // 100}.{cents % 100:02d}"
+    sign = "-" if cents < 0 else ""
+    return f"{sign}{abs(cents) // 100}.{abs(cents) % 100:02d}"
 
 
 def write_csv(path: Path, columns: list[str], rows: list[list[str]]) -> None:

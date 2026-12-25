@@ -73,6 +73,7 @@ class RunSummary(BaseModel):
     suggested: int
     unmatched_payments: int
     unmatched_bank_lines: int
+    returned_payments: int
 
 
 class CaseSummary(BaseModel):
@@ -149,7 +150,7 @@ class Link(BaseModel):
 
 class ResultCount(BaseModel):
     side: Literal["company", "bank"]
-    result: Literal["automatic", "reviewed", "duplicate", "closed", "waiting"]
+    result: Literal["automatic", "reviewed", "duplicate", "money_out", "closed", "waiting"]
     records: int
     amount_cents: int
 

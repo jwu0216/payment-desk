@@ -14,7 +14,7 @@ from score import AUTOMATIC, Group, count_wrong_matches  # isort: skip
 from app.matching import MAX_DAYS_LATE, BankLine, Match, Payment, run_rules
 from generate_data import generate
 
-SEEDS = range(201, 221)
+SEEDS = range(301, 321)
 
 
 def same_amount_and_date(payment: Payment, line: BankLine) -> bool:
@@ -36,7 +36,7 @@ def take_first(
     fits: Callable[[Payment, BankLine], bool],
 ) -> list[Match]:
     """Close every payment with the first bank line that fits and is still free."""
-    matches, free = [], list(bank_lines)
+    matches, free = [], [line for line in bank_lines if line.amount_cents > 0]
     for payment in payments:
         line = next((line for line in free if fits(payment, line)), None)
         if line is not None:

@@ -9,6 +9,7 @@ from app.matching import (
     Match,
     Payment,
     bank_fee,
+    clean_reference,
     combined_payment,
     exact_match,
     late_arrival,
@@ -47,6 +48,60 @@ def test_a_used_record_is_not_offered_to_the_next_rule():
     assert offered == [(3, 2), (2, 1)]
     assert len(matches) == 2
     assert payments_left == [payment("P3")]
+    assert lines_left == []
+
+
+# --- References written in different ways ---
+
+
+@pytest.mark.parametrize(
+    "written, clean",
+    [
+        ("INV-123456", "INV-123456"),
+        ("inv-123456", "INV-123456"),
+        ("INV123456", "INV-123456"),
+        ("INV 123456", "INV-123456"),
+        ("Payment INV-123456", "INV-123456"),
+        ("Invoice #123456 thanks", "INV-123456"),
+        # Not certain, so nothing is changed.
+        ("", ""),
+        ("123456", "123456"),
+        ("PO-77", "PO-77"),
+        ("INV-1 and INV-2", "INV-1 and INV-2"),
+        ("INV-123 456", "INV-123 456"),
+        ("INV-123456A", "INV-123456A"),
+    ],
+)
+def test_clean_reference(written, clean):
+    assert clean_reference(written) == clean
+
+
+def test_a_reference_in_another_style_is_suggested_not_closed():
+    paid, bank = payment("P1", "INV-1"), line("B1", "Payment inv 1")
+    [match], _, _ = run_rules([paid], [bank])
+    assert (match.rule, match.automatic) == ("reference_style", False)
+    assert match.bank_lines == [bank]  # shown as the bank wrote it
+    assert '"Payment inv 1"' in match.reason
+
+
+def test_other_rules_also_understand_another_style():
+    paid, bank = payment("P1", "INV-1", cents=10000), line("B1", "inv1", cents=9750)
+    [match], _, _ = run_rules([paid], [bank])
+    assert match.rule == "bank_fee" and '"inv1"' in match.reason
+    [match], _, _ = run_rules([payment("P1", "INV-1"), payment("P2", "inv 1")], [])
+    assert match.rule == "recorded_twice"
+
+
+def test_records_left_over_keep_their_own_reference():
+    _, payments_left, lines_left = run_rules([payment("P1", "inv 1")], [line("B1", "inv 345")])
+    assert payments_left == [payment("P1", "inv 1")]
+    assert lines_left == [line("B1", "inv 345")]
+
+
+def test_money_going_out_is_never_matched():
+    out = line("B1", "INV-1", cents=-10000)
+    matches, _, lines_left = run_rules([payment("P1", "INV-1")], [out, line("B2", "INV-1")])
+    assert [m.bank_lines[0].bank_id for m in matches if m.automatic] == ["B2"]
     assert lines_left == []
 
 

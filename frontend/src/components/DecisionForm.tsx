@@ -15,6 +15,7 @@ export default function DecisionForm({ item, onDecided }: Props) {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const hasMatch = item.rule !== null
+  const canLink = !hasMatch && item.type !== 'money_returned'
 
   async function submit(send: () => Promise<unknown>, done: string) {
     if (!name.trim()) return setError('Enter your name first.')
@@ -38,7 +39,7 @@ export default function DecisionForm({ item, onDecided }: Props) {
       {item.type === 'recorded_twice' && (
         <p>If you say yes, the first record is kept and the others count as duplicates.</p>
       )}
-      {!hasMatch && <Candidates item={item} chosen={chosen} onChange={setChosen} />}
+      {canLink && <Candidates item={item} chosen={chosen} onChange={setChosen} />}
       <label>
         Your name
         <input value={name} maxLength={100} onChange={(e) => setName(e.target.value)} />
@@ -73,18 +74,21 @@ export default function DecisionForm({ item, onDecided }: Props) {
           </>
         ) : (
           <>
+            {canLink && (
+              <button
+                className="primary"
+                disabled={busy || chosen.length === 0}
+                onClick={() => submit(() => link(item.id, chosen, name, note), 'linked')}
+              >
+                Link selected
+              </button>
+            )}
             <button
-              className="primary"
-              disabled={busy || chosen.length === 0}
-              onClick={() => submit(() => link(item.id, chosen, name, note), 'linked')}
-            >
-              Link selected
-            </button>
-            <button
+              className={canLink ? undefined : 'primary'}
               disabled={busy}
               onClick={() => submit(() => decide(item.id, 'resolve', name, note), 'closed')}
             >
-              Close without a match
+              {canLink ? 'Close without a match' : 'Close the case'}
             </button>
           </>
         )}

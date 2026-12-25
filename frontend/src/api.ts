@@ -60,12 +60,13 @@ export type RunSummary = {
   suggested: number
   unmatched_payments: number
   unmatched_bank_lines: number
+  returned_payments: number
 }
 
 export type Summary = {
   results: {
     side: 'company' | 'bank'
-    result: 'automatic' | 'reviewed' | 'duplicate' | 'closed' | 'waiting'
+    result: 'automatic' | 'reviewed' | 'duplicate' | 'money_out' | 'closed' | 'waiting'
     records: number
     amount_cents: number
   }[]

@@ -21,6 +21,8 @@ As a clerk, I want to be stopped if I load the same file twice, so that payments
 As a reviewer, I want clear matches closed for me, so that I only see records that need a person.
 - A match closes automatically only with the same reference, the same amount and a bank date 0 to 3 days later.
 - If two bank lines share that reference, it doesn't close automatically.
+- A reference that is written differently or was used before goes to a person.
+- Money going out is never matched. If it has the reference of a company record, a case opens.
 
 ### 5. Find the next case
 As a reviewer, I want to filter the queue, so that I can work on one kind of problem at a time.

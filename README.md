@@ -36,25 +36,29 @@ flowchart LR
 
 If a mistyped reference could belong to two different records, or two sets of bills add up to the same total, the app doesn't suggest any of them.
 
+Banks don't always write a reference the way the company does. Before comparing, the app reads `inv 123456` or `Payment INV-123456` as INV-123456. A match found this way goes to a person even if everything else agrees, and the page shows the reference as the bank wrote it.
+
+Money going out, such as bank charges, is saved but never matched. If it carries the reference of a company record, the app opens a case, because that payment may have been returned.
+
 The rules also look back at earlier imports. If a reference was already used by an earlier record, even an exact match goes to a person, because the bill may have been recorded or paid twice.
 
 ![The results page](docs/images/results.png)
 
 ## Results
 
-I scored the rules on 20 made-up months (seeds 201 to 220) that I hadn't looked at while the rules were being written. Each month has 530 company records and 519 bank lines.
+I scored the rules on 20 made-up months (seeds 301 to 320) that I hadn't looked at while the rules were being written. Each month has 540 company records and 535 bank lines.
 
 | | Total over 20 months |
 |---|---|
 | Payments matched automatically | 8,600 |
 | Matched automatically, but wrong | 0 |
-| Suggested to a person | 1,077 |
+| Suggested to a person | 1,277 |
 | Suggested, but wrong | 0 |
 | Missed: the money arrived, but no rule linked it | 343 |
 
-Exactly 81.1% of payments (430 of 530) close automatically in every one of these months. That's because the generator always puts in the same number of each problem, so the percentage says more about the made-up data than about the rules. New seeds also give new records but the same kinds of problems, and I'd expect lower scores on real ones.
+Exactly 79.6% of payments (430 of 540) close automatically in every one of these months. That's because the generator always puts in the same number of each problem, so the percentage says more about the made-up data than about the rules. New seeds also give new records but the same kinds of problems, and I'd expect lower scores on real ones.
 
-Of the 343 missed cases, 340 are kinds the rules don't handle. Each month has 11 bank lines with a blank reference (3 of them pay two bills at once) and 6 where the reference is wrong and a fee was taken as well. In the other 3 cases, a customer paid three bills together but had another bill for the same amount as one of them, so the app couldn't tell which one was paid. All of these stay in the review queue, where a person can link them by hand.
+Of the 343 missed cases, 340 are kinds the rules don't handle. Each month has 11 bank lines with a blank reference (3 of them pay two bills at once) and 6 where the reference is wrong and a fee was taken as well. In the other 3 cases, a customer paid several bills together and had two bills for the same amount, so the app couldn't tell which one was paid. All of these stay in the review queue, where a person can link them by hand.
 
 ### Compared with simpler matching
 
@@ -62,7 +66,7 @@ Would one simple rule be enough? I ran three on the same 20 months. Each closes 
 
 | Closed without a person when | Closed | Wrong or incomplete | Right, but needed a check |
 |---|---|---|---|
-| Same amount, 0 to 3 days later | 9,222 | 2,298 | 348 |
+| Same amount, 0 to 3 days later | 9,426 | 2,205 | 553 |
 | Same reference | 9,380 | 460 | 320 |
 | Same reference and amount | 8,820 | 100 | 120 |
 | The app's rules | 8,600 | 0 | 0 |
@@ -135,4 +139,4 @@ The last one needs Chrome. It imports two files, approves a case and finds it in
 
 ## Not done yet
 
-There are no logins: reviewers type their own name, so the app should only run on your own computer. Days are counted on the calendar, so weekends and holidays can make a payment look later than it is. The app also works in one currency only, and it has no rule for refunds.
+There are no logins: reviewers type their own name, so the app should only run on your own computer. Days are counted on the calendar, so weekends and holidays can make a payment look later than it is. The app also works in one currency only. A returned payment gets its own case, but the match it cancels still counts as matched in the results.

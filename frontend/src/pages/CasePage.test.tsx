@@ -132,3 +132,14 @@ test.each([
   await screen.findByText('Case 1 approved.')
   expect(screen.getByRole('heading', { level: 1 }).textContent).toContain(heading)
 })
+
+test('a returned payment can be closed but not linked', async () => {
+  answers['/api/cases/3'] = [200, {
+    ...alone, id: 3, type: 'money_returned', payments: [], bank_lines: [{ ...line, amount_cents: -9750 }],
+  }]
+  open('/cases/3')
+  await screen.findByText('Close the case')
+  expect(screen.getByRole('heading', { level: 1 }).textContent).toContain('Money returned')
+  expect(document.body.textContent).toContain('-$97.50')
+  expect(screen.queryByText('Link selected')).toBeNull()
+})

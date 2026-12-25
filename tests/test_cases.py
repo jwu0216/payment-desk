@@ -67,14 +67,16 @@ def test_whole_month(engine, tmp_path):
     assert run_matching(engine, spot_check_share=0) == {
         "automatic": 430,
         "spot_checks": 0,
-        "suggested": 54,
+        "suggested": 64,
         "unmatched_payments": 30,  # 10 truly missing and 20 in hard cases
         "unmatched_bank_lines": 25,  # 8 unknown and 17 in the same hard cases
+        "returned_payments": 2,
     }
     # Every record is accounted for exactly once: in a match or in its own case.
-    for table, column in (
-        ("ledger_payments", "ledger_payment_id"),
-        ("bank_lines", "bank_line_id"),
+    # Four lines are ordinary money going out, which needs neither.
+    for table, column, neither in (
+        ("ledger_payments", "ledger_payment_id", 0),
+        ("bank_lines", "bank_line_id", 4),
     ):
         assert query(
             engine,
@@ -83,7 +85,7 @@ def test_whole_month(engine, tmp_path):
                 (SELECT count(*) FROM match_items WHERE {column} = t.id)
               + (SELECT count(*) FROM cases WHERE {column} = t.id)
             """,
-        ) == [(0,)]
+        ) == [(neither,)]
 
 
 def test_bills_paid_together_are_one_case_with_the_total(engine):
@@ -174,6 +176,57 @@ def test_an_unmatched_record_also_warns_about_an_earlier_reference(engine):
     [(case_id, case_type)] = queue(engine)
     assert case_type == "unmatched_payment"
     assert "P1" in get_case(engine, case_id)["events"][0]["note"]
+
+
+def test_a_reference_written_differently_is_still_noticed_as_a_repeat(engine):
+    load(engine, [("P1", "INV-1", "10.00", "2026-09-01")], [("B1", "INV-1", "10.00", "2026-09-01")])
+    run_matching(engine, spot_check_share=0)
+    load(engine, bank_lines=[("B2", "inv 1", "10.00", "2026-10-01")])
+    run_matching(engine)
+    [(case_id, _)] = queue(engine)
+    assert "P1, B1" in get_case(engine, case_id)["events"][0]["note"]
+
+
+def test_money_going_out_needs_nobody(engine):
+    load(engine, [("P1", "INV-1", "20.00", "2026-09-01")], [("B1", "", "-20.00", "2026-09-01")])
+    counts = run_matching(engine)
+    assert (counts["unmatched_bank_lines"], counts["returned_payments"]) == (0, 0)
+    assert [case_type for _, case_type in queue(engine)] == ["unmatched_payment"]
+
+
+@pytest.mark.parametrize("same_file", [True, False])
+def test_a_returned_payment_goes_to_a_person(engine, same_file):
+    """The money may leave again in the same file or a month later."""
+    paid, returned = ("B1", "INV-1", "20.00", "2026-09-01"), ("B2", "inv1", "-20.00", "2026-09-05")
+    payment = [("P1", "INV-1", "20.00", "2026-09-01")]
+    if same_file:
+        load(engine, payment, [paid, returned])
+    else:
+        load(engine, payment, [paid])
+        run_matching(engine, spot_check_share=0)
+        load(engine, bank_lines=[returned])
+    assert run_matching(engine, spot_check_share=0)["returned_payments"] == 1
+    assert run_matching(engine, spot_check_share=0)["returned_payments"] == 0  # only one case
+
+    [case] = list_cases(engine)["cases"]
+    assert (case["type"], case["amount_cents"]) == ("money_returned", 2000)
+    assert "P1" in get_case(engine, case["id"])["events"][0]["note"]
+    decide_case(engine, case["id"], "resolve", "Amy", "The cheque bounced. Billed again.")
+    assert run_matching(engine)["returned_payments"] == 0
+
+
+def test_a_returned_payment_cannot_be_linked(engine):
+    load(
+        engine,
+        [("P1", "INV-1", "20.00", "2026-09-01"), ("P2", "INV-2", "20.00", "2026-09-01")],
+        [("B1", "INV-1", "-20.00", "2026-09-01")],
+    )
+    run_matching(engine)
+    types = {case_type: case_id for case_id, case_type in queue(engine)}
+    returned, waiting = types["money_returned"], types["unmatched_payment"]
+    assert find_candidates(engine, returned) == find_candidates(engine, waiting) == []
+    with pytest.raises(DecisionNotAllowed):
+        link_cases(engine, waiting, [returned], "Amy", "Same amount.")
 
 
 def test_blank_references_are_not_repeats(engine):

@@ -7,6 +7,7 @@ const RESULTS = [
   ['automatic', 'Matched automatically'],
   ['reviewed', 'Matched by a person'],
   ['duplicate', 'Recorded twice'],
+  ['money_out', 'Money going out'],
   ['closed', 'Closed without a match'],
   ['waiting', 'Waiting'],
 ] as const
