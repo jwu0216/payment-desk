@@ -28,6 +28,7 @@ beforeEach(() => {
   localStorage.clear()
   sent = []
   answers = {
+    '/api/settings': [200, { demo: false, reviewer: null, notes: {} }],
     '/api/cases/1': [200, match],
     '/api/cases/2': [200, alone],
     '/api/cases/2/candidates': [200, [candidate]],
@@ -142,4 +143,25 @@ test('a returned payment can be closed but not linked', async () => {
   expect(screen.getByRole('heading', { level: 1 }).textContent).toContain('Money returned')
   expect(document.body.textContent).toContain('-$97.50')
   expect(screen.queryByText('Link selected')).toBeNull()
+})
+
+test('in the demo, the name is fixed and a note is chosen, not typed', async () => {
+  answers['/api/settings'] = [200, {
+    demo: true, reviewer: 'Demo visitor',
+    notes: { approve: ['Same payment.'], reject: ['Different.'], link: ['Fits.'], resolve: ['None.'] },
+  }]
+  answers['/api/cases/1/decision'] = [200, match]
+  open('/cases/1')
+  const approve = await screen.findByRole('button', { name: 'Yes, they belong together' }) as HTMLButtonElement
+  const reject = screen.getByRole('button', { name: 'No, separate them' }) as HTMLButtonElement
+  expect(screen.getByText(/resets every night/)).toBeTruthy()
+  expect(screen.queryByText('Import')).toBeNull()
+  expect((screen.getByLabelText('Your name') as HTMLInputElement).readOnly).toBe(true)
+  expect(approve.disabled).toBe(true)
+  await userEvent.selectOptions(screen.getByLabelText('Note (required)'), 'Same payment.')
+  expect(reject.disabled).toBe(true) // that note belongs to the other answer
+  await userEvent.click(approve)
+  await screen.findByText('Case 1 approved.')
+  expect(sent[0].body).toEqual({ decision: 'approve', reviewer: 'Demo visitor', note: 'Same payment.' })
+  expect(localStorage.length).toBe(0)
 })

@@ -1,6 +1,7 @@
-import { useState } from 'react'
+import { use, useState } from 'react'
 import { decide, getCandidates, link, type CaseDetail } from '../api.ts'
 import { money } from '../format.ts'
+import { SettingsContext } from '../settings.ts'
 import { useLoad } from '../useLoad.ts'
 
 type Props = { item: CaseDetail; onDecided: (message: string) => void }
@@ -9,20 +10,33 @@ const NAME_KEY = 'reviewer'
 
 /** The note, the reviewer's name and the buttons that close a case. */
 export default function DecisionForm({ item, onDecided }: Props) {
-  const [name, setName] = useState(() => localStorage.getItem(NAME_KEY) ?? '')
+  const { demo, reviewer, notes } = use(SettingsContext)
+  const [name, setName] = useState(() => reviewer ?? localStorage.getItem(NAME_KEY) ?? '')
   const [note, setNote] = useState('')
   const [chosen, setChosen] = useState<number[]>([])
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const hasMatch = item.rule !== null
   const canLink = !hasMatch && item.type !== 'money_returned'
+  const labels: Record<string, string> = hasMatch
+    ? {
+        approve: item.type === 'recorded_twice' ? 'Yes, recorded twice' : 'Yes, they belong together',
+        reject: 'No, separate them',
+      }
+    : {
+        ...(canLink && { link: 'Link selected' }),
+        resolve: canLink ? 'Close without a match' : 'Close the case',
+      }
+
+  // In the demo, each button has its own notes and works once one of them is chosen.
+  const cannot = (action: string) => busy || (demo && !notes[action].includes(note))
 
   async function submit(send: () => Promise<unknown>, done: string) {
     if (!name.trim()) return setError('Enter your name first.')
     if (!note.trim()) return setError('Write a note first. It explains your decision later.')
     setBusy(true)
     setError('')
-    localStorage.setItem(NAME_KEY, name.trim())
+    if (!demo) localStorage.setItem(NAME_KEY, name.trim())
     try {
       await send()
     } catch (problem) {
@@ -42,17 +56,28 @@ export default function DecisionForm({ item, onDecided }: Props) {
       {canLink && <Candidates item={item} chosen={chosen} onChange={setChosen} />}
       <label>
         Your name
-        <input value={name} maxLength={100} onChange={(e) => setName(e.target.value)} />
+        <input value={name} maxLength={100} readOnly={demo} onChange={(e) => setName(e.target.value)} />
       </label>
       <label>
         Note (required)
-        <textarea
-          value={note}
-          rows={3}
-          maxLength={2000}
-          placeholder="What did you check, and what did you find?"
-          onChange={(e) => setNote(e.target.value)}
-        />
+        {demo ? (
+          <select value={note} onChange={(e) => setNote(e.target.value)}>
+            <option value="">Choose what you found</option>
+            {Object.entries(labels).map(([action, label]) => (
+              <optgroup key={action} label={label}>
+                {notes[action].map((text) => <option key={text}>{text}</option>)}
+              </optgroup>
+            ))}
+          </select>
+        ) : (
+          <textarea
+            value={note}
+            rows={3}
+            maxLength={2000}
+            placeholder="What did you check, and what did you find?"
+            onChange={(e) => setNote(e.target.value)}
+          />
+        )}
       </label>
       {error && <p role="alert" className="error">{error}</p>}
       <div className="buttons">
@@ -60,16 +85,16 @@ export default function DecisionForm({ item, onDecided }: Props) {
           <>
             <button
               className="primary"
-              disabled={busy}
+              disabled={cannot('approve')}
               onClick={() => submit(() => decide(item.id, 'approve', name, note), 'approved')}
             >
-              {item.type === 'recorded_twice' ? 'Yes, recorded twice' : 'Yes, they belong together'}
+              {labels.approve}
             </button>
             <button
-              disabled={busy}
+              disabled={cannot('reject')}
               onClick={() => submit(() => decide(item.id, 'reject', name, note), 'rejected')}
             >
-              No, separate them
+              {labels.reject}
             </button>
           </>
         ) : (
@@ -77,18 +102,18 @@ export default function DecisionForm({ item, onDecided }: Props) {
             {canLink && (
               <button
                 className="primary"
-                disabled={busy || chosen.length === 0}
+                disabled={cannot('link') || chosen.length === 0}
                 onClick={() => submit(() => link(item.id, chosen, name, note), 'linked')}
               >
-                Link selected
+                {labels.link}
               </button>
             )}
             <button
               className={canLink ? undefined : 'primary'}
-              disabled={busy}
+              disabled={cannot('resolve')}
               onClick={() => submit(() => decide(item.id, 'resolve', name, note), 'closed')}
             >
-              {canLink ? 'Close without a match' : 'Close the case'}
+              {labels.resolve}
             </button>
           </>
         )}

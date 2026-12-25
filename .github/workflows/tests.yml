@@ -64,3 +64,15 @@ jobs:
         working-directory: frontend
       - run: npm run test:browser # builds the pages first, then opens Chrome
         working-directory: frontend
+
+  demo:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker compose up --build --detach
+      - run: >
+          python3 scripts/check_demo.py http://localhost:8080
+          docker compose exec -T nightly python backend/demo_data.py now
+      - run: docker stats --no-stream # how much memory each part uses
+      - if: failure()
+        run: docker compose logs

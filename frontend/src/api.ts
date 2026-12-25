@@ -74,6 +74,13 @@ export type Summary = {
   spot_checks: { checked: number; wrong: number; waiting: number }
 }
 
+/** How this copy of the app is set up. In the demo, names and notes are fixed. */
+export type Settings = {
+  demo: boolean
+  reviewer: string | null
+  notes: Record<string, string[]>
+}
+
 // A plain link to this address downloads the Excel file.
 export const EXPORT_URL = '/api/reports/export'
 
@@ -105,6 +112,10 @@ function post<T>(path: string, body: object): Promise<T> {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   })
+}
+
+export function getSettings(): Promise<Settings> {
+  return request('/settings')
 }
 
 export function getCases(filters: URLSearchParams): Promise<{ total: number; cases: CaseSummary[] }> {

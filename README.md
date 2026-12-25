@@ -87,6 +87,22 @@ A file is saved completely or not at all. If half a file were saved, the payment
 
 Past decisions can't be changed or deleted, and the database enforces this itself. If two reviewers open the same case, the first decision counts and the second reviewer is told the case is already closed.
 
+## Try the demo with Docker
+
+With Docker installed, one command builds the app, starts it with its own database and loads the sample month:
+
+```powershell
+docker compose up --build
+```
+
+Then open <http://localhost:8080>. In the demo, uploads are turned off, the reviewer's name is fixed and notes come from a list, so a visitor can't add real bank data or leave text for others. The API checks these rules itself. The sample data comes back every night, or right away with this command:
+
+```powershell
+docker compose exec nightly python backend/demo_data.py now
+```
+
+The web part of the demo uses a database account that can add decisions but can't change past ones or alter any table. A separate program with the owner's account does the reset by building all the tables again. To stop the demo and delete its data, run `docker compose down --volumes`.
+
 ## Run it on your computer
 
 You need Python 3.13, Node.js 24 and PostgreSQL 17. The commands are for Windows. On macOS or Linux, use `.venv/bin/` in place of `.venv\Scripts\`.
@@ -133,7 +149,7 @@ The last one needs Chrome. It imports two files, approves a case and finds it in
 | `backend/app` | File checks, matching rules, cases, reports and the API (FastAPI, SQL) |
 | `backend/migrations` | Every change to the database tables, in order (Alembic) |
 | `frontend/src` | The web pages (React, TypeScript) |
-| `scripts` | The data generator and the scoring script |
+| `scripts` | The data generator, the scoring script and a check of the running demo |
 | `tests`, `frontend/e2e` | Python tests and the browser test |
 | `docs/requirements.md` | What the app must do, as user stories |
 

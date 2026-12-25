@@ -19,7 +19,8 @@ def connect(setting: str = "DATABASE_URL") -> Engine:
         raise RuntimeError(
             f"{setting} is not set. Run this first: python backend/setup_database.py"
         )
-    return create_engine(url)
+    # pool_pre_ping replaces a connection that broke, such as after a restart.
+    return create_engine(url, pool_pre_ping=True)
 
 
 def update_tables(engine: Engine, version: str = "head") -> None:

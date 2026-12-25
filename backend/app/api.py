@@ -15,6 +15,7 @@ from fastapi import Depends, FastAPI, Form, HTTPException, Path, Query, Response
 from pydantic import BaseModel, Field, StringConstraints
 from sqlalchemy import Engine, text
 
+from app import demo
 from app.cases import (
     CaseAlreadyClosed,
     CaseNotFound,
@@ -33,6 +34,7 @@ from app.runs import NothingToMatch, run_matching
 MAX_FILE_BYTES = 10 * 1024 * 1024
 
 app = FastAPI(title="Payment desk")
+app.add_middleware(demo.DemoGuard)  # does nothing unless demo mode is on
 
 
 @lru_cache  # connect once, then share it between requests
@@ -190,6 +192,35 @@ def case_errors():
         raise HTTPException(422, str(error)) from None
 
 
+class Settings(BaseModel):
+    """What the pages need to know about how this copy of the app is set up."""
+
+    demo: bool
+    reviewer: str | None  # fixed in the demo, otherwise typed by the person
+    notes: dict[str, list[str]]  # the notes to choose from, for each decision
+
+
+def check_demo_rules(decision: str, reviewer: str, note: str) -> None:
+    problem = demo.find_problem(decision, reviewer, note)
+    if problem is not None:
+        raise HTTPException(422, problem)
+
+
+@app.get("/settings")
+def read_settings() -> Settings:
+    if demo.is_on():
+        return Settings(demo=True, reviewer=demo.REVIEWER, notes=demo.NOTES)
+    return Settings(demo=False, reviewer=None, notes={})
+
+
+@app.get("/health")
+def read_health(database: Database) -> dict[str, str]:
+    """Answers only if the database does too."""
+    with database.connect() as connection:
+        connection.execute(text("SELECT 1"))
+    return {"status": "ok"}
+
+
 @app.post("/imports", status_code=201, responses={422: {"model": ImportSummary}})
 def add_import(
     database: Database,
@@ -277,6 +308,7 @@ def read_case(database: Database, case_id: Id) -> CaseDetail:
 @app.post("/cases/{case_id}/decision")
 def add_decision(database: Database, case_id: Id, body: Decision) -> CaseDetail:
     """Close a case. The note is required, and the decision can't be changed later."""
+    check_demo_rules(body.decision, body.reviewer, body.note)
     with case_errors():
         decide_case(database, case_id, body.decision, body.reviewer, body.note)
     return CaseDetail(**get_case(database, case_id))
@@ -292,6 +324,7 @@ def read_candidates(database: Database, case_id: Id) -> list[Candidate]:
 @app.post("/cases/{case_id}/link")
 def add_link(database: Database, case_id: Id, body: Link) -> CaseDetail:
     """Join this record with records from other cases, and close all of them."""
+    check_demo_rules("link", body.reviewer, body.note)
     with case_errors():
         link_cases(database, case_id, body.case_ids, body.reviewer, body.note)
     return CaseDetail(**get_case(database, case_id))

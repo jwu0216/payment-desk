@@ -1,0 +1,84 @@
+# The demo on your own computer, at http://localhost:8080
+#
+#     docker compose up --build
+#
+# The memory limits add up to less than 1 GB, to fit a small server.
+
+name: payment-desk-demo
+
+# Only this computer can reach the demo, and the database can't be reached from
+# outside at all. The passwords below are therefore fine here. A public server
+# must set its own.
+x-app: &app
+  build: .
+  image: payment-desk
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  logging: &small-logs
+    options: { max-size: 5m, max-file: "2" }
+
+x-web-address: &web-address
+  DEMO_MODE: "on"
+  DATABASE_URL: postgresql+psycopg://visitor:${WEB_PASSWORD:-local-web}@database/payment_desk
+
+x-owner-address: &owner-address
+  <<: *web-address
+  OWNER_DATABASE_URL: postgresql+psycopg://owner:${OWNER_PASSWORD:-local-owner}@database/payment_desk
+
+services:
+  database:
+    image: postgres:17
+    command: postgres -c shared_buffers=64MB -c max_connections=30
+    environment:
+      POSTGRES_USER: owner
+      POSTGRES_PASSWORD: ${OWNER_PASSWORD:-local-owner}
+      POSTGRES_DB: payment_desk
+    volumes: [data:/var/lib/postgresql/data]
+    healthcheck:
+      # With -h this waits for the real server, not the temporary one that
+      # PostgreSQL runs while it sets itself up.
+      test: pg_isready -h 127.0.0.1 -U owner -d payment_desk
+      interval: 2s
+      retries: 30
+    mem_limit: 256m
+    restart: unless-stopped
+    logging: *small-logs
+
+  # Loads the sample month once, then stops.
+  load:
+    <<: *app
+    command: python backend/demo_data.py now
+    environment: *owner-address
+    depends_on:
+      database: { condition: service_healthy }
+    mem_limit: 256m
+
+  # Loads it again every night.
+  nightly:
+    <<: *app
+    command: python backend/demo_data.py nightly
+    environment: *owner-address
+    depends_on:
+      load: { condition: service_completed_successfully }
+    mem_limit: 256m
+    restart: unless-stopped
+
+  # The only part visitors reach. It never gets the owner's password.
+  web:
+    <<: *app
+    environment: *web-address
+    ports: ["127.0.0.1:8080:8000"]
+    depends_on:
+      load: { condition: service_completed_successfully }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as r; r.urlopen('http://127.0.0.1:8000/api/health', timeout=3)"]
+      interval: 30s
+      start_period: 20s
+      start_interval: 2s
+    mem_limit: 256m
+    restart: unless-stopped
+
+volumes:
+  data:
