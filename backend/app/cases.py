@@ -10,6 +10,17 @@ ADD_CASE = text("""
     RETURNING id
 """)
 
+ADD_MATCH = text("""
+    INSERT INTO matches (rule, reason, status)
+    VALUES (:rule, :reason, :status)
+    RETURNING id
+""")
+
+ADD_MATCH_ITEM = text("""
+    INSERT INTO match_items (match_id, ledger_payment_id, bank_line_id)
+    VALUES (:match_id, :ledger_payment_id, :bank_line_id)
+""")
+
 ADD_EVENT = text("""
     INSERT INTO case_events (case_id, action, old_status, new_status, actor, note)
     VALUES (:case_id, :action, :old_status, :new_status, :actor, :note)
@@ -36,6 +47,7 @@ COUNT_CASES = text(f"SELECT count(*) FROM ({FILTERED_CASES}) AS found")
 
 GET_CASE = text("""
     SELECT c.id, c.type, c.status, c.opened_at, c.match_id,
+           c.ledger_payment_id, c.bank_line_id,
            m.rule, m.reason, m.status AS match_status
     FROM cases AS c
     LEFT JOIN matches AS m ON m.id = c.match_id
@@ -63,6 +75,31 @@ GET_EVENTS = text("""
     FROM case_events
     WHERE case_id = :case_id
     ORDER BY id
+""")
+
+# Records on the other side that are also waiting without a match. The closest
+# amount comes first, then the closest date.
+FIND_CANDIDATES = text("""
+    SELECT other.id AS case_id,
+           COALESCE(p.payment_id, b.bank_id) AS record_id,
+           COALESCE(p.reference, b.reference) AS reference,
+           COALESCE(p.amount_cents, b.amount_cents) AS amount_cents,
+           COALESCE(p.date, b.date) AS date
+    FROM cases AS this
+    LEFT JOIN ledger_payments AS my_payment ON my_payment.id = this.ledger_payment_id
+    LEFT JOIN bank_lines AS my_line ON my_line.id = this.bank_line_id
+    JOIN cases AS other
+      ON other.status = 'open'
+     AND other.match_id IS NULL
+     AND (other.bank_line_id IS NULL) = (this.ledger_payment_id IS NULL)
+    LEFT JOIN ledger_payments AS p ON p.id = other.ledger_payment_id
+    LEFT JOIN bank_lines AS b ON b.id = other.bank_line_id
+    WHERE this.id = :case_id AND this.match_id IS NULL
+    ORDER BY abs(COALESCE(p.amount_cents, b.amount_cents)
+                 - COALESCE(my_payment.amount_cents, my_line.amount_cents)),
+             abs(COALESCE(p.date, b.date) - COALESCE(my_payment.date, my_line.date)),
+             other.id
+    LIMIT 10
 """)
 
 # Any number works, as long as every use of the lock has the same one.
@@ -121,6 +158,22 @@ def close_case(connection: Connection, case_id: int, action: str, actor: str, no
     _add_event(connection, case_id, action, "open", "closed", actor, note)
 
 
+def save_match(
+    connection: Connection,
+    rule: str,
+    reason: str,
+    status: str,
+    payment_ids: list[int],
+    line_ids: list[int],
+) -> int:
+    values = {"rule": rule, "reason": reason, "status": status}
+    match_id = connection.execute(ADD_MATCH, values).scalar_one()
+    items = [{"ledger_payment_id": i, "bank_line_id": None} for i in payment_ids]
+    items += [{"ledger_payment_id": None, "bank_line_id": i} for i in line_ids]
+    connection.execute(ADD_MATCH_ITEM, [{"match_id": match_id, **item} for item in items])
+    return match_id
+
+
 def list_cases(
     engine: Engine,
     *,
@@ -158,6 +211,43 @@ def get_case(engine: Engine, case_id: int) -> dict:
             rows = connection.execute(query, {"case_id": case_id}).mappings()
             case[name] = [dict(row) for row in rows]
     return case
+
+
+def find_candidates(engine: Engine, case_id: int) -> list[dict]:
+    """Return waiting records that might belong with this one, most likely first."""
+    with engine.connect() as connection:
+        _find_case(connection, case_id)
+        rows = connection.execute(FIND_CANDIDATES, {"case_id": case_id}).mappings()
+        return [dict(row) for row in rows]
+
+
+def link_cases(
+    engine: Engine, case_id: int, other_case_ids: list[int], reviewer: str, note: str
+) -> None:
+    """Join records that a person found belong together, and close their cases.
+
+    Every record without a match has its own case, so linking records means
+    joining cases. There must be at least one record from each side.
+    """
+    case_ids = sorted({case_id, *other_case_ids})
+    with engine.begin() as connection:
+        lock_queue(connection)
+        cases = [_find_case(connection, i) for i in case_ids]
+        for case in cases:
+            if case["status"] == "closed":
+                raise CaseAlreadyClosed(f"Case {case['id']} is already closed.")
+            if case["match_id"] is not None:
+                raise DecisionNotAllowed(f"Case {case['id']} already has a suggested match.")
+
+        payment_ids = [c["ledger_payment_id"] for c in cases if c["ledger_payment_id"]]
+        line_ids = [c["bank_line_id"] for c in cases if c["bank_line_id"]]
+        if not payment_ids or not line_ids:
+            raise DecisionNotAllowed("Link at least one company record and one bank line.")
+
+        save_match(connection, "linked_by_person", note, "approved", payment_ids, line_ids)
+        together = ", ".join(str(i) for i in case_ids)
+        for i in case_ids:
+            close_case(connection, i, "link", reviewer, f"{note} (Linked cases: {together})")
 
 
 def decide_case(engine: Engine, case_id: int, decision: str, reviewer: str, note: str) -> None:

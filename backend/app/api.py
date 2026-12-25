@@ -6,12 +6,13 @@ Then open http://127.0.0.1:8000/docs to try it. There are no logins yet, so it
 must only run on your own computer.
 """
 
+from contextlib import contextmanager
 from datetime import date, datetime
 from functools import lru_cache
 from typing import Annotated, Literal
 
 from fastapi import Depends, FastAPI, Form, HTTPException, Path, Query, Response, UploadFile
-from pydantic import BaseModel, StringConstraints
+from pydantic import BaseModel, Field, StringConstraints
 from sqlalchemy import Engine, text
 
 from app.cases import (
@@ -19,7 +20,9 @@ from app.cases import (
     CaseNotFound,
     DecisionNotAllowed,
     decide_case,
+    find_candidates,
     get_case,
+    link_cases,
     list_cases,
 )
 from app.database import connect
@@ -129,7 +132,34 @@ class Decision(BaseModel):
     note: Annotated[str, required_text(max_length=2000)]
 
 
+class Candidate(BaseModel):
+    case_id: int
+    record_id: str
+    reference: str
+    amount_cents: int
+    date: date
+
+
+class Link(BaseModel):
+    case_ids: Annotated[list[int], Field(min_length=1, max_length=20)]
+    reviewer: Annotated[str, required_text(max_length=100)]
+    note: Annotated[str, required_text(max_length=2000)]
+
+
 # --- The calls ---
+
+
+@contextmanager
+def case_errors():
+    """Turn problems with a case into the matching web error."""
+    try:
+        yield
+    except CaseNotFound as error:
+        raise HTTPException(404, str(error)) from None
+    except CaseAlreadyClosed as error:
+        raise HTTPException(409, str(error)) from None
+    except DecisionNotAllowed as error:
+        raise HTTPException(422, str(error)) from None
 
 
 @app.post("/imports", status_code=201, responses={422: {"model": ImportSummary}})
@@ -210,21 +240,28 @@ def read_cases(
 @app.get("/cases/{case_id}")
 def read_case(database: Database, case_id: Id) -> CaseDetail:
     """One case: the records on both sides, the reason and the history."""
-    try:
+    with case_errors():
         return CaseDetail(**get_case(database, case_id))
-    except CaseNotFound as error:
-        raise HTTPException(404, str(error)) from None
 
 
 @app.post("/cases/{case_id}/decision")
 def add_decision(database: Database, case_id: Id, body: Decision) -> CaseDetail:
     """Close a case. The note is required, and the decision can't be changed later."""
-    try:
+    with case_errors():
         decide_case(database, case_id, body.decision, body.reviewer, body.note)
-    except CaseNotFound as error:
-        raise HTTPException(404, str(error)) from None
-    except CaseAlreadyClosed as error:
-        raise HTTPException(409, str(error)) from None
-    except DecisionNotAllowed as error:
-        raise HTTPException(422, str(error)) from None
+    return CaseDetail(**get_case(database, case_id))
+
+
+@app.get("/cases/{case_id}/candidates")
+def read_candidates(database: Database, case_id: Id) -> list[Candidate]:
+    """Waiting records from the other side that might belong with this one."""
+    with case_errors():
+        return [Candidate(**row) for row in find_candidates(database, case_id)]
+
+
+@app.post("/cases/{case_id}/link")
+def add_link(database: Database, case_id: Id, body: Link) -> CaseDetail:
+    """Join this record with records from other cases, and close all of them."""
+    with case_errors():
+        link_cases(database, case_id, body.case_ids, body.reviewer, body.note)
     return CaseDetail(**get_case(database, case_id))

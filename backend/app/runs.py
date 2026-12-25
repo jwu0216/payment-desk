@@ -5,8 +5,8 @@ from collections import Counter
 
 from sqlalchemy import Connection, Engine, text
 
-from app.cases import SYSTEM, close_case, lock_queue, open_case
-from app.matching import BankLine, Match, Payment, run_rules
+from app.cases import SYSTEM, close_case, lock_queue, open_case, save_match
+from app.matching import BankLine, Payment, run_rules
 
 # The share of automatic matches that a person checks anyway. With real data
 # there is no answer key, so this is how a rule that goes wrong gets noticed.
@@ -40,17 +40,6 @@ FIND_WAITING_CASES = text("""
     SELECT id, ledger_payment_id, bank_line_id
     FROM cases
     WHERE status = 'open' AND match_id IS NULL
-""")
-
-ADD_MATCH = text("""
-    INSERT INTO matches (rule, reason, status)
-    VALUES (:rule, :reason, :status)
-    RETURNING id
-""")
-
-ADD_MATCH_ITEM = text("""
-    INSERT INTO match_items (match_id, ledger_payment_id, bank_line_id)
-    VALUES (:match_id, :ledger_payment_id, :bank_line_id)
 """)
 
 
@@ -88,7 +77,10 @@ def run_matching(engine: Engine, spot_check_share: float = SPOT_CHECK_SHARE) -> 
         for match in matches:
             payment_ids = [payment_keys[p.payment_id] for p in match.payments]
             line_ids = [bank_keys[b.bank_id] for b in match.bank_lines]
-            match_id = _save_match(connection, match, payment_ids, line_ids)
+            status = "automatic" if match.automatic else "suggested"
+            match_id = save_match(
+                connection, match.rule, match.reason, status, payment_ids, line_ids
+            )
 
             # These records had no match before. Now they do.
             answered = [waiting_payments[i] for i in payment_ids if i in waiting_payments]
@@ -133,20 +125,3 @@ def _check_both_files(connection: Connection) -> None:
     ).scalar_one()
     if not both:
         raise NothingToMatch("Import the company records and the bank statement first.")
-
-
-def _save_match(
-    connection: Connection, match: Match, payment_ids: list[int], line_ids: list[int]
-) -> int:
-    match_id = connection.execute(
-        ADD_MATCH,
-        {
-            "rule": match.rule,
-            "reason": match.reason,
-            "status": "automatic" if match.automatic else "suggested",
-        },
-    ).scalar_one()
-    items = [{"ledger_payment_id": i, "bank_line_id": None} for i in payment_ids]
-    items += [{"ledger_payment_id": None, "bank_line_id": i} for i in line_ids]
-    connection.execute(ADD_MATCH_ITEM, [{"match_id": match_id, **item} for item in items])
-    return match_id

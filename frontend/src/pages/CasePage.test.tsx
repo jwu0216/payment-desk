@@ -1,0 +1,101 @@
+import { cleanup, render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { MemoryRouter } from 'react-router'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import App from '../App.tsx'
+
+const payment = {
+  payment_id: 'P1', reference: 'INV-106751', customer_id: 'C1', amount_cents: 10000, date: '2026-09-01',
+}
+const line = {
+  bank_id: 'B1', reference: 'INV-106571', amount_cents: 9750, date: '2026-09-03', description: 'WIRE',
+}
+const event = { action: 'opened', actor: 'system', note: 'Why.', created_at: '2026-09-04T10:00:00Z' }
+const match = {
+  id: 1, type: 'reference_typo', status: 'open', rule: 'reference_typo', reason: 'One typo.',
+  payments: [payment], bank_lines: [line], events: [event],
+}
+const alone = { ...match, id: 2, type: 'unmatched_payment', rule: null, reason: null, bank_lines: [] }
+const candidate = {
+  case_id: 8, record_id: 'B8', reference: '', amount_cents: 10000, date: '2026-09-02',
+}
+
+// Stands in for the server: answers each address, and remembers what was sent.
+let answers: Record<string, [number, unknown]>
+let sent: { path: string; body: unknown }[]
+
+beforeEach(() => {
+  localStorage.clear()
+  sent = []
+  answers = {
+    '/api/cases/1': [200, match],
+    '/api/cases/2': [200, alone],
+    '/api/cases/2/candidates': [200, [candidate]],
+    '/api/cases': [200, { total: 0, cases: [] }],
+  }
+  vi.stubGlobal('fetch', async (url: string, options?: RequestInit) => {
+    const path = url.split('?')[0]
+    if (options?.body) sent.push({ path, body: JSON.parse(options.body as string) })
+    const [status, body] = answers[path]
+    return new Response(JSON.stringify(body), { status })
+  })
+})
+afterEach(cleanup)
+
+function open(address: string) {
+  render(<MemoryRouter initialEntries={[address]}><App /></MemoryRouter>)
+}
+
+test('differences between the two sides are marked', async () => {
+  open('/cases/1')
+  await screen.findByText('One typo.')
+  const marked = [...document.querySelectorAll('mark')].map((mark) => mark.textContent)
+  expect(marked).toEqual(['75', '57', '$97.50', '2 days later'])
+})
+
+test('nothing is sent without a name and a note', async () => {
+  open('/cases/1')
+  const approve = await screen.findByText('Yes, they belong together')
+  await userEvent.click(approve)
+  expect(screen.getByRole('alert').textContent).toContain('name')
+  await userEvent.type(screen.getByLabelText('Your name'), 'Amy')
+  await userEvent.type(screen.getByLabelText('Note (required)'), '   ')
+  await userEvent.click(approve)
+  expect(screen.getByRole('alert').textContent).toContain('note')
+  expect(sent).toEqual([])
+})
+
+test('approving sends the decision and goes back to an empty queue', async () => {
+  answers['/api/cases/1/decision'] = [200, match]
+  open('/cases/1')
+  await userEvent.type(await screen.findByLabelText('Your name'), 'Amy')
+  await userEvent.type(screen.getByLabelText('Note (required)'), 'Checked.')
+  await userEvent.click(screen.getByText('Yes, they belong together'))
+  expect((await screen.findByRole('status')).textContent).toBe('Case 1 approved.')
+  expect(sent).toEqual([
+    { path: '/api/cases/1/decision', body: { decision: 'approve', reviewer: 'Amy', note: 'Checked.' } },
+  ])
+})
+
+test('a case someone else closed shows why, and keeps the note', async () => {
+  answers['/api/cases/1/decision'] = [409, { detail: 'Case 1 is already closed.' }]
+  open('/cases/1')
+  await userEvent.type(await screen.findByLabelText('Your name'), 'Amy')
+  await userEvent.type(screen.getByLabelText('Note (required)'), 'Checked.')
+  await userEvent.click(screen.getByText('No, separate them'))
+  expect((await screen.findByRole('alert')).textContent).toBe('Case 1 is already closed.')
+  expect((screen.getByLabelText('Note (required)') as HTMLTextAreaElement).value).toBe('Checked.')
+})
+
+test('a payment without a match can be linked to a bank line', async () => {
+  answers['/api/cases/2/link'] = [200, alone]
+  open('/cases/2')
+  await userEvent.click(await screen.findByLabelText('Link B8'))
+  await userEvent.type(screen.getByLabelText('Your name'), 'Amy')
+  await userEvent.type(screen.getByLabelText('Note (required)'), 'Same amount.')
+  await userEvent.click(screen.getByText('Link selected'))
+  await screen.findByText('Case 2 linked.')
+  expect(sent).toEqual([
+    { path: '/api/cases/2/link', body: { case_ids: [8], reviewer: 'Amy', note: 'Same amount.' } },
+  ])
+})

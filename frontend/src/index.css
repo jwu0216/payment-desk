@@ -1,0 +1,87 @@
+:root {
+  --ink: #1c2430;
+  --muted: #5b6675;
+  --line: #d8dee6;
+  --soft: #f4f6f9;
+  --blue: #1f5fbf;
+  --mark: #ffe08a;
+  --red: #b3261e;
+  --green: #1b6e3c;
+  font-family: system-ui, 'Segoe UI', sans-serif;
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--ink);
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; background: #fff; }
+a { color: var(--blue); }
+h1 { font-size: 1.5rem; margin: 0.5rem 0; }
+h2 { font-size: 1.1rem; margin: 0 0 0.5rem; }
+main { max-width: 960px; margin: 0 auto; padding: 1rem 1rem 3rem; }
+section { margin-top: 1.5rem; }
+
+.top {
+  display: flex;
+  align-items: center;
+  gap: 1.5rem;
+  flex-wrap: wrap;
+  padding: 0.75rem 1rem;
+  border-bottom: 1px solid var(--line);
+}
+.top nav { display: flex; gap: 1rem; margin-right: auto; }
+.top a { text-decoration: none; }
+.top a.active { font-weight: 600; color: var(--ink); }
+
+.muted { color: var(--muted); }
+.error { color: var(--red); }
+.done { color: var(--green); font-weight: 600; }
+.reason { font-size: 1.05rem; }
+.code { font-family: ui-monospace, Consolas, monospace; }
+.number { text-align: right; }
+.same { color: var(--green); }
+mark { background: var(--mark); border-radius: 2px; padding: 0 1px; }
+
+/* Digits of equal width line up, so amounts are easy to compare. */
+table { border-collapse: collapse; font-variant-numeric: tabular-nums; }
+th { text-align: left; font-weight: 600; }
+th, td { padding: 0.45rem 0.75rem; border-bottom: 1px solid var(--line); }
+th.number { text-align: right; }
+.list { width: 100%; }
+.list tbody tr:hover { background: var(--soft); }
+.scroll { overflow-x: auto; }
+.records { min-width: 60%; }
+.records tbody th { color: var(--muted); font-weight: 400; }
+.records .bank { background: var(--soft); }
+
+.filters { display: flex; flex-wrap: wrap; gap: 1rem; margin: 1rem 0; }
+label { display: grid; gap: 0.25rem; font-weight: 600; }
+input, select, textarea, button { font: inherit; }
+input:not([type='checkbox'], [type='file']), select, textarea {
+  padding: 0.4rem 0.6rem;
+  border: 1px solid #9aa5b4;
+  border-radius: 4px;
+  font-weight: 400;
+  background: #fff;
+}
+
+.two { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 0 2rem; }
+.decision { display: grid; gap: 1rem; padding: 1rem; border: 1px solid var(--line); border-radius: 6px; }
+.decision h2, .decision p { margin: 0; }
+fieldset { border: 0; padding: 0; margin: 0; min-width: 0; overflow-x: auto; }
+legend { padding: 0; font-weight: 600; }
+
+.buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; margin-top: 0.5rem; }
+button {
+  padding: 0.5rem 1rem;
+  border: 1px solid #9aa5b4;
+  border-radius: 4px;
+  background: #fff;
+  cursor: pointer;
+}
+button.primary { background: var(--blue); border-color: var(--blue); color: #fff; }
+button:disabled { opacity: 0.5; cursor: default; }
+:focus-visible { outline: 3px solid #8ab4f0; outline-offset: 1px; }
+
+.history { padding-left: 1.25rem; }
+.history li { margin-bottom: 0.75rem; }

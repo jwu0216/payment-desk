@@ -111,6 +111,20 @@ def test_case_cannot_be_decided_twice(client, queue):
     assert decide(client, queue[0]["id"], decision="reject").status_code == 409
 
 
-@pytest.mark.parametrize("path", ["/cases/999", "/imports/999/errors"])
+def test_link_through_the_api(client, queue):
+    upload(client, "bank", BANK.replace(b"B1,INV-1,97.50", b"B2,,900.00"))
+    client.post("/runs")
+    case_id = queue[1]["id"]
+    [candidate] = client.get(f"/cases/{case_id}/candidates").json()
+    assert candidate["record_id"] == "B2"
+
+    body = {"case_ids": [candidate["case_id"]], "reviewer": "Amy", "note": "Same amount."}
+    empty = client.post(f"/cases/{case_id}/link", json={**body, "case_ids": []})
+    assert empty.status_code == 422
+    assert client.post(f"/cases/{case_id}/link", json=body).json()["status"] == "closed"
+    assert client.post(f"/cases/{case_id}/link", json=body).status_code == 409
+
+
+@pytest.mark.parametrize("path", ["/cases/999", "/cases/999/candidates", "/imports/999/errors"])
 def test_unknown_ids(client, path):
     assert client.get(path).status_code == 404

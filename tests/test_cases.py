@@ -11,7 +11,9 @@ from app.cases import (
     CaseNotFound,
     DecisionNotAllowed,
     decide_case,
+    find_candidates,
     get_case,
+    link_cases,
     list_cases,
 )
 from app.importer import import_file
@@ -203,3 +205,67 @@ def test_unknown_case(engine):
 def test_database_refuses_to_change_history(engine, fee_case, statement):
     with pytest.raises(DBAPIError, match="only be added to"), engine.begin() as connection:
         connection.execute(text(statement))
+
+
+# --- Linking records by hand ---
+
+
+@pytest.fixture
+def blank_reference(engine):
+    """P1 and B1 belong together, but the bank gave no reference."""
+    load(
+        engine,
+        [("P1", "INV-1", "100.00", "2026-09-01"), ("P2", "INV-2", "70.00", "2026-09-01")],
+        [("B1", "", "100.00", "2026-09-02"), ("B2", "", "55.00", "2026-09-02")],
+    )
+    run_matching(engine)
+    cases = [get_case(engine, i) for i, _ in queue(engine)]
+    return {
+        (c["payments"] or c["bank_lines"])[0]["payment_id" if c["payments"] else "bank_id"]: c["id"]
+        for c in cases
+    }
+
+
+def test_candidates_come_from_the_other_side_closest_first(engine, blank_reference):
+    ids = blank_reference
+    for start, expected in (("P1", ["B1", "B2"]), ("B2", ["P2", "P1"])):
+        found = find_candidates(engine, ids[start])
+        assert [c["record_id"] for c in found] == expected
+        assert [c["case_id"] for c in found] == [ids[i] for i in expected]
+
+
+def test_link_closes_every_case_and_saves_one_match(engine, blank_reference):
+    ids = blank_reference
+    link_cases(engine, ids["P1"], [ids["B1"]], "Amy", "Same amount, one day apart.")
+    for name in ("P1", "B1"):
+        case = get_case(engine, ids[name])
+        assert case["status"] == "closed"
+        assert case["events"][-1]["action"] == "link"
+    assert query(engine, "SELECT rule, status, reason FROM matches") == [
+        ("linked_by_person", "approved", "Same amount, one day apart.")
+    ]
+    assert query(engine, "SELECT count(*) FROM match_items") == [(2,)]
+    assert len(queue(engine)) == 2
+    assert sum(run_matching(engine).values()) == 0
+
+
+def test_link_needs_both_sides(engine, blank_reference):
+    ids = blank_reference
+    for others in ([ids["P1"]], [ids["P2"]]):
+        with pytest.raises(DecisionNotAllowed):
+            link_cases(engine, ids["P1"], others, "Amy", "Note.")
+    assert len(queue(engine)) == 4
+
+
+def test_link_refuses_a_closed_case(engine, blank_reference):
+    ids = blank_reference
+    decide_case(engine, ids["B1"], "resolve", "Ben", "Refunded.")
+    with pytest.raises(CaseAlreadyClosed):
+        link_cases(engine, ids["P1"], [ids["B1"]], "Amy", "Note.")
+    assert get_case(engine, ids["P1"])["status"] == "open"
+
+
+def test_link_refuses_a_case_with_a_match(engine, fee_case):
+    assert find_candidates(engine, fee_case) == []
+    with pytest.raises(DecisionNotAllowed):
+        link_cases(engine, fee_case, [fee_case], "Amy", "Note.")
