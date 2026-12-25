@@ -36,6 +36,7 @@ jobs:
       - run: ruff format --check .
       - run: pytest
       - run: python scripts/score.py
+      - run: python scripts/compare.py
 
   web:
     runs-on: ubuntu-latest

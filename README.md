@@ -56,7 +56,20 @@ Exactly 81.1% of payments (430 of 530) close automatically in every one of these
 
 Of the 343 missed cases, 340 are kinds the rules don't handle. Each month has 11 bank lines with a blank reference (3 of them pay two bills at once) and 6 where the reference is wrong and a fee was taken as well. In the other 3 cases, a customer paid three bills together but had another bill for the same amount as one of them, so the app couldn't tell which one was paid. All of these stay in the review queue, where a person can link them by hand.
 
-`python scripts/score.py` scores the sample month. It's the only program that reads the answer key, and a test fails if the app's code ever mentions it.
+### Compared with simpler matching
+
+Would one simple rule be enough? I ran three on the same 20 months. Each closes a payment with the first bank line that fits.
+
+| Closed without a person when | Closed | Wrong or incomplete | Right, but needed a check |
+|---|---|---|---|
+| Same amount, 0 to 3 days later | 9,222 | 2,298 | 348 |
+| Same reference | 9,380 | 460 | 320 |
+| Same reference and amount | 8,820 | 100 | 120 |
+| The app's rules | 8,600 | 0 | 0 |
+
+Matching on reference and amount comes close. Its 100 incomplete matches are all bills that were recorded twice: it closes one copy and never says that the other is a duplicate. The 120 in the last column are the right records, but the money came more than 3 days late. I chose to have a person look at those, so that column partly reflects my own choice. The app closes 220 fewer payments than this method, and in return a person sees every one of these cases with the reason next to it.
+
+`python scripts/compare.py` prints this table. `python scripts/score.py` scores the sample month. It's the only program that reads the answer key, and a test fails if the app's code ever mentions it.
 
 ## Design choices
 
