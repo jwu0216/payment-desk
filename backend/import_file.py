@@ -1,14 +1,14 @@
 """Import a file from the command line:
 
-    python backend/import_file.py company sample_data/company_records.csv
-    python backend/import_file.py bank sample_data/bank_statement.csv
+python backend/import_file.py company sample_data/company_records.csv
+python backend/import_file.py bank sample_data/bank_statement.csv
 """
 
 import argparse
 import sys
 from pathlib import Path
 
-from app.database import connect, create_tables
+from app.database import connect
 from app.importer import import_file
 
 if __name__ == "__main__":
@@ -20,10 +20,7 @@ if __name__ == "__main__":
         sys.exit(f"There is no file at {arguments.file}")
 
     engine = connect()
-    create_tables(engine)
-    result = import_file(
-        engine, arguments.file.name, arguments.file.read_bytes(), arguments.kind
-    )
+    result = import_file(engine, arguments.file.name, arguments.file.read_bytes(), arguments.kind)
     if result.status == "loaded":
         print(f"Loaded {result.row_count} rows (import {result.import_id}).")
     else:

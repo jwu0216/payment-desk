@@ -1,13 +1,14 @@
-"""Connect to PostgreSQL and create the tables."""
+"""Connect to PostgreSQL and keep its tables up to date."""
 
 import os
 from pathlib import Path
 
+from alembic import command
+from alembic.config import Config
 from dotenv import load_dotenv
 from sqlalchemy import Engine, create_engine
 
 PROJECT_FOLDER = Path(__file__).resolve().parents[2]
-SCHEMA_FILE = Path(__file__).with_name("schema.sql")
 
 
 def connect(setting: str = "DATABASE_URL") -> Engine:
@@ -21,6 +22,9 @@ def connect(setting: str = "DATABASE_URL") -> Engine:
     return create_engine(url)
 
 
-def create_tables(engine: Engine) -> None:
+def update_tables(engine: Engine) -> None:
+    """Run every migration this database has not had yet."""
+    config = Config(PROJECT_FOLDER / "alembic.ini")
     with engine.begin() as connection:
-        connection.exec_driver_sql(SCHEMA_FILE.read_text(encoding="utf-8"))
+        config.attributes["connection"] = connection
+        command.upgrade(config, "head")

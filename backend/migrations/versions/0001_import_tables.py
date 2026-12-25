@@ -1,6 +1,15 @@
--- Tables for importing files. Tables for matches and cases come later.
--- "IF NOT EXISTS" makes this file safe to run more than once.
+"""Tables for importing files.
 
+"IF NOT EXISTS" is here only because some databases already had these tables
+before migrations were added. Later migrations don't need it.
+"""
+
+from alembic import op
+
+revision = "0001"
+down_revision = None
+
+UPGRADE = """
 -- One row for every upload, including the refused ones.
 CREATE TABLE IF NOT EXISTS imports (
     id          BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -45,3 +54,12 @@ CREATE TABLE IF NOT EXISTS bank_lines (
     date         DATE NOT NULL,
     description  TEXT NOT NULL
 );
+"""
+
+
+def upgrade() -> None:
+    op.execute(UPGRADE)
+
+
+def downgrade() -> None:
+    raise NotImplementedError("Undoing this would delete payments.")

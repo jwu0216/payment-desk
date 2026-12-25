@@ -8,25 +8,10 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
 from app import importer
-from app.database import connect, create_tables
 from app.importer import import_file
 from generate_data import generate, write_files
 
 HEADER = b"payment_id,reference,customer_id,amount,date\n"
-
-
-@pytest.fixture
-def engine():
-    """An empty test database for every test."""
-    engine = connect("TEST_DATABASE_URL")
-    # These lines delete everything, so refuse to touch any other database.
-    assert engine.url.database.endswith("_test")
-    with engine.begin() as connection:
-        connection.execute(text("DROP SCHEMA public CASCADE"))
-        connection.execute(text("CREATE SCHEMA public"))
-    create_tables(engine)
-    yield engine
-    engine.dispose()
 
 
 @pytest.fixture
@@ -52,23 +37,21 @@ def test_good_files_are_saved_exactly(engine, samples):
     assert load(engine, samples / "company_records.csv", "company").status == "loaded"
     assert load(engine, samples / "bank_statement.csv", "bank").status == "loaded"
     payments, bank_lines, _ = generate(1)
-    assert query(engine, """
+    assert query(
+        engine,
+        """
         SELECT payment_id, reference, customer_id, amount_cents, date
         FROM ledger_payments ORDER BY payment_id
-    """) == [
-        (p.payment_id, p.reference, p.customer_id, p.amount_cents, p.date)
-        for p in payments
-    ]
-    assert query(engine, """
+    """,
+    ) == [(p.payment_id, p.reference, p.customer_id, p.amount_cents, p.date) for p in payments]
+    assert query(
+        engine,
+        """
         SELECT bank_id, reference, amount_cents, date, description
         FROM bank_lines ORDER BY bank_id
-    """) == [
-        (b.bank_id, b.reference, b.amount_cents, b.date, b.description)
-        for b in bank_lines
-    ]
-    assert query(
-        engine, "SELECT kind, file_name, status, row_count FROM imports ORDER BY id"
-    ) == [
+    """,
+    ) == [(b.bank_id, b.reference, b.amount_cents, b.date, b.description) for b in bank_lines]
+    assert query(engine, "SELECT kind, file_name, status, row_count FROM imports ORDER BY id") == [
         ("company", "company_records.csv", "loaded", 505),
         ("bank", "bank_statement.csv", "loaded", 508),
     ]
@@ -78,9 +61,13 @@ def test_broken_file_saves_its_errors_but_no_payments(engine, samples):
     result = load(engine, samples / "company_records_broken.csv", "company")
     assert result.status == "refused"
     assert count(engine, "ledger_payments") == 0
-    assert query(
-        engine, "SELECT row_number, column_name FROM import_errors ORDER BY id"
-    ) == [(1, "customer_id"), (3, "date"), (4, "amount"), (5, None), (6, "payment_id")]
+    assert query(engine, "SELECT row_number, column_name FROM import_errors ORDER BY id") == [
+        (1, "customer_id"),
+        (3, "date"),
+        (4, "amount"),
+        (5, None),
+        (6, "payment_id"),
+    ]
 
 
 def test_same_file_twice_does_not_double_the_payments(engine, samples):
@@ -88,9 +75,7 @@ def test_same_file_twice_does_not_double_the_payments(engine, samples):
     load(engine, path, "company")
     second = import_file(engine, "another name.csv", path.read_bytes(), "company")
     assert second.status == "refused"
-    assert [e.problem for e in second.errors] == [
-        "This file was already imported (import 1)."
-    ]
+    assert [e.problem for e in second.errors] == ["This file was already imported (import 1)."]
     assert count(engine, "ledger_payments") == 505
 
 
@@ -126,12 +111,11 @@ def test_excel_file_can_be_saved(engine):
 def test_failure_partway_leaves_nothing_behind(engine, monkeypatch):
     """The second row breaks a database rule after the first was accepted."""
     monkeypatch.setattr(importer, "_find_repeats", lambda *_: [])
-    import_file(
-        engine, "old.csv", HEADER + b"P1,INV-1,C1,10.00,2026-09-01\n", "company"
-    )
+    import_file(engine, "old.csv", HEADER + b"P1,INV-1,C1,10.00,2026-09-01\n", "company")
     with pytest.raises(IntegrityError):
         import_file(
-            engine, "new.csv",
+            engine,
+            "new.csv",
             HEADER + b"P2,INV-2,C1,10.00,2026-09-01\nP1,INV-1,C1,10.00,2026-09-01\n",
             "company",
         )
@@ -141,9 +125,7 @@ def test_failure_partway_leaves_nothing_behind(engine, monkeypatch):
 
 @pytest.mark.parametrize("cents", [0, -100])
 def test_database_itself_refuses_a_bad_amount(engine, cents):
-    import_file(
-        engine, "old.csv", HEADER + b"P1,INV-1,C1,10.00,2026-09-01\n", "company"
-    )
+    import_file(engine, "old.csv", HEADER + b"P1,INV-1,C1,10.00,2026-09-01\n", "company")
     with pytest.raises(IntegrityError), engine.begin() as connection:
         connection.execute(
             text("UPDATE ledger_payments SET amount_cents = :cents"), {"cents": cents}
